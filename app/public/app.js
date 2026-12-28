@@ -8,7 +8,7 @@ const S = {
   cmd: { sup: null, pq: '', note: '' },
   rec: null, recErr: '', recScan: '',
   per: { month: null },
-  inv: { by: 'fam', key: null, cnt: {} },
+  inv: { by: 'fam', key: null, cnt: {}, q: '' },
   ech: { dir: 'P', lab: '', art: '', q: '1', lot: '', exp: '', aq: '' },
   reg: { filter: 'due', inv: { sup: '', no: '', amount: '', due: '' }, cr: { sup: '', reason: '', amount: '' } },
   hist: { rows: null, q: '', kind: '' },
@@ -448,7 +448,7 @@ function invGroups() {
   return g;
 }
 function invGroupsShown() { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; return invGroups().filter((g) => g.id === S.inv.key || D.active.some((a) => (a[k] || 0) === g.id)); }
-function invList() { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; return D.active.filter((a) => (a[k] || 0) === S.inv.key).sort((x, y) => x.name.localeCompare(y.name, 'fr')); }
+function invList() { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; const q = S.inv.q.trim(); const f = q ? findByScan(q) : null; return (q ? (f ? [f.a] : D.active.filter((a) => match(a, q))) : D.active.filter((a) => (a[k] || 0) === S.inv.key)).sort((x, y) => x.name.localeCompare(y.name, 'fr')); }
 function vInv() {
   let groups = invGroupsShown();
   if (S.inv.key === null || !groups.some((g) => g.id === S.inv.key)) { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; const g = groups.find((x) => D.active.some((a) => (a[k] || 0) === x.id)) || groups[0]; S.inv.key = g ? g.id : 0; groups = invGroupsShown(); }
@@ -457,10 +457,11 @@ function vInv() {
   return `<div class="hd"><div><h1>Inventaire</h1><p class="mut">Comptez un groupe à la fois. Seuls les articles comptés seront corrigés. Le théorique inclut les boîtes périmées encore en stock.</p></div>
     <div class="row"><button class="btn" data-a="printInv">Imprimer la feuille de comptage</button><button class="btn p" data-a="invOk" ${ck.length ? '' : 'disabled'}>${ck.length ? 'Valider ' + plural(ck.length, 'comptage', 'comptages') : 'Valider les comptages'}</button></div></div>
   <div class="row"><span class="sm mut">Grouper par</span><button class="chip ${S.inv.by === 'fam' ? 'on' : ''}" data-a="invBy" data-k="fam">Famille</button><button class="chip ${S.inv.by === 'sup' ? 'on' : ''}" data-a="invBy" data-k="sup">Fournisseur</button></div>
-  <div class="row">${groups.map((f) => `<button class="chip ${S.inv.key === f.id ? 'on' : ''}" data-a="invFam" data-id="${f.id}">${S.inv.by === 'fam' ? `<span class="dot" style="background:${f.color}"></span>` : ''}${esc(f.name)} <span class="sm" style="opacity:.75">${D.active.filter((a) => (a[S.inv.by === 'sup' ? 'supplier_id' : 'family_id'] || 0) === f.id).length}</span></button>`).join('') || '<span class="mut">Aucun groupe.</span>'}</div>
+  <div class="row"><input class="in" type="search" id="invq" style="max-width:460px" placeholder="Chercher un article dans tout le stock (nom, code, lot ou scan)" value="${esc(S.inv.q)}" data-b="inv.q" data-r autocomplete="off">${S.inv.q ? `<span class="sm mut">${plural(list.length, 'résultat', 'résultats')}, tous groupes confondus</span><button class="lnk" data-a="invClear">Effacer</button>` : ''}</div>
+  <div class="row" style="${S.inv.q ? 'opacity:.45' : ''}">${groups.map((f) => `<button class="chip ${S.inv.key === f.id && !S.inv.q ? 'on' : ''}" data-a="invFam" data-id="${f.id}">${S.inv.by === 'fam' ? `<span class="dot" style="background:${f.color}"></span>` : ''}${esc(f.name)} <span class="sm" style="opacity:.75">${D.active.filter((a) => (a[S.inv.by === 'sup' ? 'supplier_id' : 'family_id'] || 0) === f.id).length}</span></button>`).join('') || '<span class="mut">Aucun groupe.</span>'}</div>
   ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:46%">Article</th><th>Théorique</th><th>Compté</th><th>Écart</th></tr></thead><tbody>${list.map((a) => { const th = a.stock + a.expired; const c = S.inv.cnt[a.id]; const has = c !== undefined && c !== ''; const e = has ? Math.round((num(c) - th) * 1000) / 1000 : 0; return `<tr><td><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${esc(S.inv.by === 'sup' ? a.famN : (a.supN || 'sans fournisseur'))}</span></td><td>${U(th, a.unit)}${a.expired ? `<br><span class="sm bad">dont ${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</td>
     <td><input class="in s" style="max-width:110px" inputmode="decimal" aria-label="Compté, ${esc(a.name)}" id="ic-${a.id}" value="${esc(c ?? '')}" data-b="inv.cnt.${a.id}" data-r2></td><td class="${e ? 'warn' : 'mut'}">${!has ? '' : e === 0 ? 'Juste' : (e > 0 ? '+' : '−') + N(Math.abs(e))}</td></tr>`; }).join('')}</tbody></table></div>`
-    : '<div class="empty"><p class="b">Aucun article dans ce groupe</p></div>'}
+    : (S.inv.q ? '<div class="empty"><p class="b">Aucun article trouvé</p><p class="mut">Vérifiez le code, ou essayez un mot plus court.</p></div>' : '<div class="empty"><p class="b">Aucun article dans ce groupe</p></div>')}
   ${S.data.counts.length ? `<section class="col"><h2>Inventaires passés</h2><div>${S.data.counts.slice(0, 8).map((c) => `<div class="li"><div class="g"><b>${esc(c.family_id ? (D.fam.get(c.family_id) || {}).name : 'Divers')}</b><div class="sm mut">${FDT(c.at)}, ${esc(c.user || '')}</div></div><span>${plural(c.lines, 'article compté', 'articles comptés')}, ${plural(c.diffs, 'écart', 'écarts')}</span></div>`).join('')}</div></section>` : ''}`;
 }
 
@@ -597,7 +598,13 @@ function printSlipHtml(s) {
 }
 
 // ---------- rendu ----------
+let rendering = false;
 function render() {
+  if (rendering) { setTimeout(render, 0); return; }
+  rendering = true;
+  try { renderNow(); } finally { rendering = false; }
+}
+function renderNow() {
   const app = $('#app');
   const ae = document.activeElement; const fid = ae && ae.id; let s0, s1; try { s0 = ae.selectionStart; s1 = ae.selectionEnd; } catch (e) {}
   const scroll = $('.body') ? $('.body').scrollTop : 0, dscroll = $('.dr') ? $('.dr').scrollTop : 0;
@@ -639,6 +646,8 @@ document.addEventListener('keydown', (e) => {
   if (el.id === 'pq') { e.preventDefault(); const f = findByScan(el.value); const list = D.active.filter((a) => match(a, S.cmd.pq)); const a = f ? f.a : list.length === 1 ? list[0] : null; if (a) H.toOrder({ id: a.id }); return; }
   if (el.id === 'recScan') { e.preventDefault(); recScan(el.value); return; }
   if (el.id === 'recAdd') { e.preventDefault(); const f = findByScan(el.value); const list = D.active.filter((a) => match(a, S.rec.aq)); const a = f ? f.a : list.length === 1 ? list[0] : null; if (a) H.recAdd({ id: a.id }); return; }
+  if (el.id === 'invq') { e.preventDefault(); const l = invList(); if (l.length) { const i = document.getElementById('ic-' + l[0].id); if (i) { i.focus(); i.select(); } } else toast('Aucun article trouvé.', null, true), render(); return; }
+  if (el.id && el.id.startsWith('ic-') && S.inv.q) { e.preventDefault(); S.inv.q = ''; render(); const q = $('#invq'); if (q) q.focus(); return; }
   if (el.id === 'newBench') { e.preventDefault(); H.benchAdd(); }
 });
 document.addEventListener('submit', async (e) => {
@@ -714,7 +723,8 @@ const H = {
     await act('delivery.receive', { ...rc, lines: rc.lines.map((l) => ({ ...l, qty: num(l.qty), price: l.price === '' ? '' : num(l.price) })) }, { then: () => { S.rec = null; } });
   },
   perM: (d) => { S.per.month = d.m && S.per.month !== d.m ? d.m : null; render(); },
-  invFam: (d) => { S.inv.key = d.id; render(); },
+  invFam: (d) => { S.inv.key = d.id; S.inv.q = ''; render(); },
+  invClear: () => { S.inv.q = ''; render(); setTimeout(() => $('#invq') && $('#invq').focus(), 0); },
   invOk: () => { const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== ''); confirmBox('Valider l\'inventaire ?', `${plural(ck.length, 'article compté', 'articles comptés')}. Le stock de chaque article compté sera remplacé par la quantité comptée.`, 'Valider', async () => !!(await act('count.validate', { family_id: S.inv.by === 'fam' ? S.inv.key || null : null, lines: ck.map((k) => ({ article_id: +k, counted: S.inv.cnt[k] })) }, { then: () => { S.inv.cnt = {}; } })), false); },
   printInv: () => { const list = invList(); const g = invGroups().find((x) => x.id === S.inv.key); doPrint(printHead('Feuille de comptage', `${esc(g ? g.name : '')}<br>Date : ${FD(S.data.today)}`) + `<table><thead><tr><th>Code</th><th>Désignation</th><th>Unité</th><th class="r">Théorique</th><th style="width:22%">Compté</th></tr></thead><tbody>${list.map((a) => `<tr><td>${esc(a.code)}</td><td>${esc(a.name)}</td><td>${esc(a.unit)}</td><td class="r">${N(a.stock + a.expired)}</td><td></td></tr>`).join('')}</tbody></table><div class="sig"><span>Compté par</span><span>Vérifié par</span></div>`); },
   exDir: (d) => { S.ech.dir = d.d; render(); },
