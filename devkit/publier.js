@@ -1,7 +1,7 @@
 // Fabrique une mise à jour signée de Stock Labo.
 // Utilisation : node publier.js <dossier StockLabo> <version> "notes de version"
-// Exemple :     node publier.js ../StockLabo 1.1.0 "Correction de l'import ForLab"
-// Puis :        gh release create v1.1.0 stocklabo-update.json --title "1.1.0" --notes "..."
+// Exemple :     node publier.js ../app 1.1.0 "Correction de l'import ForLab"
+// Puis :        git add -A && git commit -m "1.1.0" && git push
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const [dir, version, notes = ''] = process.argv.slice(2);
@@ -15,6 +15,7 @@ if (fs.existsSync(path.join(dir, 'outils'))) for (const f of fs.readdirSync(path
 for (const f of fs.readdirSync(dir)) if (f.endsWith('.bat') || f === 'LISEZMOI.txt') add(f);
 const m = { app: 'stocklabo', version, date: new Date().toISOString().slice(0, 10), notes, files };
 m.signature = crypto.sign(null, Buffer.from(JSON.stringify(m)), key).toString('base64');
-fs.writeFileSync(path.join(__dirname, 'stocklabo-update.json'), JSON.stringify(m));
+const out = path.join(__dirname, '..', 'stocklabo-update.json');
+fs.writeFileSync(out, JSON.stringify(m));
 fs.writeFileSync(path.join(dir, 'VERSION'), version);
-console.log(`stocklabo-update.json prêt : version ${version}, ${Object.keys(files).length} fichiers.`);
+console.log(`${out} prêt : version ${version}, ${Object.keys(files).length} fichiers. Il reste à faire git add, commit et push.`);
