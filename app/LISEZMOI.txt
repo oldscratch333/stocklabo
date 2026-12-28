@@ -1,0 +1,76 @@
+STOCK LABO - gestion du stock du laboratoire (Windows)
+======================================================
+
+Rien à installer : tout est dans ce dossier. Fonctionne sans internet.
+Les données sont dans le fichier data\labo.db, sur le disque de cet ordinateur.
+
+
+MISE EN PLACE (une seule fois)
+------------------------------
+1. Avant de décompresser : clic droit sur StockLabo.zip > Propriétés >
+   cocher "Débloquer" > OK. (Sinon Windows peut bloquer les fichiers.)
+2. Décompresser le dossier StockLabo dans C:\StockLabo
+   (pas sur le Bureau, pas dans un dossier OneDrive).
+3. Double-cliquer sur "Installer.bat".
+   Un raccourci "Stock Labo" apparaît sur le bureau, et le programme
+   démarrera tout seul à chaque allumage de l'ordinateur.
+   Si Windows affiche "Windows a protégé votre ordinateur" :
+   "Informations complémentaires" > "Exécuter quand même".
+
+
+UTILISATION
+-----------
+- Double-cliquer sur le raccourci "Stock Labo" du bureau
+  (ou sur "Stock Labo.bat" dans le dossier).
+  Le navigateur s'ouvre sur la page du stock (http://localhost:8420).
+- Le programme tourne en arrière-plan, sans fenêtre. Fermer le
+  navigateur ne l'arrête pas : il suffit de recliquer sur le raccourci.
+- Premier lancement : compte "Administrateur", code 0000.
+  Le programme demande tout de suite de choisir un vrai code.
+- Ensuite, dans Réglages : nom du labo, utilisateurs, paillasses,
+  import des articles depuis ForLab.
+- Pour arrêter complètement : "Arreter Stock Labo.bat".
+
+
+REPRENDRE LES DONNÉES DE FORLAB
+-------------------------------
+Dans ForLab, exporter la liste des articles vers Excel, l'enregistrer
+au format CSV, puis Réglages > Importer depuis ForLab. Un aperçu
+s'affiche avant l'import. Faire de même pour les fournisseurs.
+
+
+LECTEUR DE CODES-BARRES
+-----------------------
+Un lecteur USB marche directement. Cliquez dans un champ de recherche
+ou dans "Scanner une boîte" et bipez. Les codes GS1 des réactifs
+(lot + péremption) sont lus automatiquement à la réception.
+Pour qu'un article soit reconnu, mettez son code-barres sur sa fiche.
+
+
+SAUVEGARDES
+-----------
+- Une sauvegarde automatique est faite chaque jour dans le dossier
+  "sauvegardes" (les 30 dernières sont gardées).
+- Copiez ce dossier sur une clé USB chaque semaine : si le disque
+  tombe en panne, c'est votre seule copie.
+- Pour revenir à une sauvegarde : Réglages > Sauvegardes > Restaurer.
+- Pour changer d'ordinateur : copier tout le dossier StockLabo
+  sur le nouveau, puis double-cliquer sur "Installer.bat".
+
+
+MISES À JOUR
+------------
+Réglages > Mises à jour > "Rechercher une mise à jour".
+L'ordinateur ne va sur internet qu'à ce moment-là (il faut donc une
+connexion juste pour la mise à jour). Une sauvegarde est faite avant.
+Si une nouvelle version pose problème : "Revenir-version-precedente.bat".
+
+
+EN CAS DE PROBLÈME
+------------------
+- Rien ne s'ouvre : double-cliquer sur "Depannage.bat". Une fenêtre
+  montre ce qui se passe. Le fichier data\journal.txt garde aussi
+  une trace des messages.
+- Code oublié : un administrateur peut le changer dans Réglages >
+  Utilisateurs. Si plus personne ne connaît le code administrateur,
+  double-cliquer sur "Code-admin-oublie.bat" : le code redevient 0000.

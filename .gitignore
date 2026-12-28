@@ -1,0 +1,9 @@
+cle-privee.pem
+*.pem
+!devkit/cle-publique.pem
+app/data/
+app/sauvegardes/
+app/ancienne-version/
+app/runtime/
+stocklabo-update.json
+node_modules/
