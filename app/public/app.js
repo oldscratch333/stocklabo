@@ -3,12 +3,12 @@
 const S = {
   data: null, view: 'home', modal: null, toast: null, print: null, menuOpen: false,
   q: '', login: { users: [], uid: null, pin: '', err: '' },
-  art: { st: '', fam: '', sup: '', sort: 'couv', dir: 1, archived: false },
+  art: { st: '', fam: '', sup: '', sort: 'couv', dir: 1, archived: false, sel: new Set() },
   sor: { mode: 'S', bench: '', lines: [], bq: '', note: '' },
   cmd: { sup: null, pq: '', note: '' },
   rec: null, recErr: '', recScan: '',
   per: { month: null },
-  inv: { fam: null, cnt: {} },
+  inv: { by: 'fam', key: null, cnt: {} },
   ech: { dir: 'P', lab: '', art: '', q: '1', lot: '', exp: '', aq: '' },
   reg: { filter: 'due', inv: { sup: '', no: '', amount: '', due: '' }, cr: { sup: '', reason: '', amount: '' } },
   hist: { rows: null, q: '', kind: '' },
@@ -31,10 +31,10 @@ const U = (n, u) => `${N(n)} ${n > 1 ? (PLUR[u] || u) : u}`;
 const days = (d) => Math.round((Date.parse(d) - Date.parse(S.data.today)) / 864e5);
 const when = (e) => { if (!e) return 'Sans péremption'; const n = days(e); return n < 0 ? 'Périmé' : n === 0 ? "Aujourd'hui" : n < 60 ? `Dans ${n} j` : `Dans ${Math.round(n / 30)} mois`; };
 const eCls = (e) => (!e ? 'mut' : days(e) < 0 ? 'bad' : days(e) <= 45 ? 'warn' : '');
-const COLN = { code: 'Code', name: 'Désignation', family: 'Famille', sub: 'Sous-famille (ignorée)', stock: 'Stock', threshold: 'Seuil', price: 'Prix achat', vat: 'TVA', supplier: 'Fournisseur', unit: 'Unité', barcode: 'Code-barres', expiry: 'Péremption', lot: 'Lot', phone: 'Téléphone', email: 'E-mail', address: 'Adresse' };
-const LVL = { tech: 1, stock: 2, admin: 3 };
-const can = (l) => S.data && LVL[S.data.me.role] >= l;
-const ROLE = { admin: 'Administrateur', stock: 'Responsable stock', tech: 'Technicien' };
+const COLN = { code: 'Code', name: 'Désignation', family: 'Famille', sub: 'Sous-famille (ignorée)', stock: 'Stock', threshold: 'Seuil', price: 'Prix achat', vat: 'TVA', supplier: 'Fournisseur', unit: 'Unité', barcode: 'Code-barres', expiry: 'Péremption', lot: 'Lot', phone: 'Téléphone', email: 'E-mail', address: 'Adresse', notes: 'Notes' };
+const PSHORT = { sortie: 'sorties', sortie_annuler: 'annuler un bon', articles: 'articles', lots_retirer: 'retirer des lots', commandes: 'commandes', livraisons: 'livraisons', inventaire: 'inventaire', echanges: 'échanges', reglements: 'règlements', fournisseurs: 'fournisseurs', paillasses: 'paillasses', export: 'export et sauvegardes', admin: 'administration' };
+const can = (p) => !!S.data && (!p || S.data.me.perms.includes(p));
+const roleName = (id) => ((S.data.roles || []).find((r) => r.id === id) || {}).name || id;
 const KIND = { sortie: 'Sortie', retour: 'Retour', livraison: 'Livraison', correction: 'Correction', retrait: 'Retrait', echange: 'Échange', annulation: 'Annulation' };
 const STATUS = { envoyee: ['Envoyée', 'blue'], partielle: ['Partielle', 'amb'], recue: ['Reçue', 'grn'], annulee: ['Annulée', ''], cloturee: ['Clôturée', ''] };
 const ICO = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', art: 'M9 3h6M10 3v15a2 2 0 004 0V3M10 11h4', sor: 'M4 14v6h16v-6M12 15V4M8 8l4-4 4 4', liv: 'M4 14v6h16v-6M12 4v11M8 11l4 4 4-4', cmd: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', per: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', inv: 'M9 4h6v3H9zM7 5H5v16h14V5h-2M9 13l2 2 4-4', ech: 'M4 8h15l-4-4M20 16H5l4 4', reg: 'M3 6h18v12H3zM3 10h18M7 15h3', fou: 'M3 20V9l6 4V9l6 4V4h6v16z', his: 'M12 7v5l3 2M3 12a9 9 0 109-9 9 9 0 00-7 3.3M3 4v4h4', set: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4', x: 'M6 6l12 12M18 6L6 18', out: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10' };
@@ -151,10 +151,10 @@ async function load() { S.data = await api('/api/data'); render(); }
 
 // ---------- navigation ----------
 const NAV = [
-  ['', [['home', "Aujourd'hui", 1]]],
-  ['Stock', [['art', 'Articles', 1], ['per', 'Péremptions', 1], ['inv', 'Inventaire', 2]]],
-  ['Mouvements', [['sor', 'Sorties et retours', 1], ['cmd', 'Commandes', 2], ['liv', 'Livraisons', 2], ['ech', 'Échanges', 2], ['his', 'Historique', 1]]],
-  ['Gestion', [['reg', 'Règlements', 2], ['fou', 'Fournisseurs', 2], ['set', 'Réglages', 1]]],
+  ['', [['home', "Aujourd'hui", '']]],
+  ['Stock', [['art', 'Articles', ''], ['per', 'Péremptions', ''], ['inv', 'Inventaire', 'inventaire']]],
+  ['Mouvements', [['sor', 'Sorties et retours', 'sortie'], ['cmd', 'Commandes', 'commandes'], ['liv', 'Livraisons', 'livraisons'], ['ech', 'Échanges', 'echanges'], ['his', 'Historique', '']]],
+  ['Gestion', [['reg', 'Règlements', 'reglements'], ['fou', 'Fournisseurs', 'fournisseurs'], ['set', 'Réglages', '']]],
 ];
 function go(v, extra) {
   S.view = v; S.q = ''; S.modal = null; S.det = null;
@@ -169,7 +169,7 @@ function shell(inner) {
   <nav class="side" aria-label="Navigation">
     <div class="brand">${esc(S.data.settings.labName)}<span>Gestion du stock</span></div>
     ${NAV.map(([t, items]) => { const vis = items.filter((i) => can(i[2])); return vis.length ? `${t ? `<div class="grp">${t}</div>` : ''}${vis.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(k)}<span>${l}</span>${badge[k] ? `<em>${badge[k]}</em>` : ''}</button>`).join('')}` : ''; }).join('')}
-    <div class="me"><b>${esc(S.data.me.name)}</b>${ROLE[S.data.me.role]}<div class="row" style="margin-top:8px"><button class="lnk" style="color:#fff" data-a="logout">Se déconnecter</button></div></div>
+    <div class="me"><b>${esc(S.data.me.name)}</b>${esc(roleName(S.data.me.role))}<div class="row" style="margin-top:8px"><button class="lnk" style="color:#fff" data-a="logout">Se déconnecter</button></div></div>
   </nav>
   <div class="main">
     <header class="top">
@@ -178,8 +178,8 @@ function shell(inner) {
         ${S.q ? `<div class="drop">${qRes.map((a, i) => `<button class="${i === 0 ? 'hi' : ''}" data-a="openArt" data-id="${a.id}">${tube(a)}<span><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${U(a.stock, a.unit)} en stock</span></span></button>`).join('') || '<div class="empty"><p class="b">Aucun article trouvé</p><p class="mut">Vérifiez le code, ou essayez un mot plus court.</p></div>'}</div>` : ''}
       </div>
       <div style="flex:1" class="hs"></div>
-      ${can(2) ? '<button class="btn" data-a="nav" data-v="liv">Réceptionner</button>' : ''}
-      <button class="btn p" data-a="newSlip">Sortir du stock</button>
+      ${can('livraisons') ? '<button class="btn" data-a="nav" data-v="liv">Réceptionner</button>' : ''}
+      ${can('sortie') ? '<button class="btn p" data-a="newSlip">Sortir du stock</button>' : ''}
     </header>
     <main class="body"><div class="pg">${inner}</div></main>
   </div></div>`;
@@ -191,14 +191,14 @@ function vHome() {
   const mv = S.data.movements.slice(0, 6);
   return `<div class="hd"><div><h1>${t ? plural(t, 'article à commander', 'articles à commander') : 'Rien à commander'}, ${s ? plural(s, 'lot à surveiller', 'lots à surveiller') : 'aucun lot à surveiller'}</h1>
     <p class="mut">${new Date(S.data.today).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p></div>
-    ${can(2) ? `<button class="btn p" data-a="prepare">${t ? 'Préparer la commande' : 'Voir les commandes'}</button>` : ''}</div>
+    ${can('commandes') ? `<button class="btn p" data-a="prepare">${t ? 'Préparer la commande' : 'Voir les commandes'}</button>` : ''}</div>
   <section class="col"><div class="hd"><h2>Les prochains à manquer</h2><p class="sm mut">Le trait noir marque le seuil. Touchez un tube pour voir l'article.</p></div>
   ${D.low.length ? `<div class="rack">${D.low.slice(0, 12).map((a) => `<button data-a="openArt" data-id="${a.id}"><span class="bar" style="top:58px"></span><span class="bar" style="top:132px"></span>${tube(a)}<strong class="${a.sCls}">${a.couv}</strong><span class="nm">${esc(a.name)}</span>${a.onOrder ? '<span class="tag blue">En commande</span>' : D.drafts.has(a.id) ? '<span class="tag">Dans le panier</span>' : ''}</button>`).join('')}</div>`
     : `<div class="empty"><p class="b">Tout est au-dessus du seuil</p><p class="mut">${D.active.length ? 'Rien ne risque de manquer pour le moment.' : 'Ajoutez vos articles dans Articles, ou importez-les depuis ForLab dans Réglages.'}</p></div>`}</section>
   <div class="two">
     <section><div class="hd"><h2>Lots à utiliser ou retirer</h2><button class="lnk" data-a="nav" data-v="per">Toutes les péremptions</button></div>
     <div>${D.soon.slice(0, 7).map(lotRow).join('') || '<div class="empty"><p class="b">Aucun lot proche de la date</p><p class="mut">Rien ne périme dans les 45 prochains jours.</p></div>'}</div></section>
-    <section>${can(2) ? `<h2>Livraisons attendues</h2><div>${D.pending.slice(0, 5).map((o) => `<div class="li"><div class="g"><div class="b">${esc((D.sup.get(o.supplier_id) || {}).name)}</div><div class="sm mut">Commande ${esc(o.no)}, ${plural(o.lines.length, 'article', 'articles')}</div></div><button class="btn s" data-a="receive" data-id="${o.id}">Réceptionner</button></div>`).join('') || '<div class="empty"><p class="b">Rien en attente</p><p class="mut">Les commandes enregistrées s\'affichent ici.</p></div>'}</div>` : ''}
+    <section>${can('livraisons') ? `<h2>Livraisons attendues</h2><div>${D.pending.slice(0, 5).map((o) => `<div class="li"><div class="g"><div class="b">${esc((D.sup.get(o.supplier_id) || {}).name)}</div><div class="sm mut">Commande ${esc(o.no)}, ${plural(o.lines.length, 'article', 'articles')}</div></div><button class="btn s" data-a="receive" data-id="${o.id}">Réceptionner</button></div>`).join('') || '<div class="empty"><p class="b">Rien en attente</p><p class="mut">Les commandes enregistrées s\'affichent ici.</p></div>'}</div>` : ''}
     <h2 style="margin-top:12px">Derniers mouvements</h2><div>${mv.map(mvRow).join('') || '<p class="mut">Aucun mouvement pour le moment.</p>'}</div></section>
   </div>`;
 }
@@ -206,38 +206,50 @@ function mvRow(m) { return `<div class="li"><div class="g">${esc(art(m.article_i
 function lotRow(l) {
   const bad = days(l.expiry) < 0;
   return `<div class="li"><span class="dot" style="background:${l.a.c}"></span><div class="g"><div class="b">${esc(l.a.name)}</div><div class="sm mut">Lot ${esc(l.lot)}, ${U(l.qty, l.a.unit)}</div></div><span class="${eCls(l.expiry)}">${when(l.expiry)}</span>
-  ${bad ? (can(2) ? `<button class="btn s" data-a="retireLot" data-id="${l.id}">Retirer</button>` : '') : `<button class="btn s" data-a="toSlip" data-id="${l.a.id}" data-lot="${l.id}">Sortir</button>`}</div>`;
+  ${bad ? (can('lots_retirer') ? `<button class="btn s" data-a="retireLot" data-id="${l.id}">Retirer</button>` : '') : can('sortie') ? `<button class="btn s" data-a="toSlip" data-id="${l.a.id}" data-lot="${l.id}">Sortir</button>` : ''}</div>`;
 }
 
 // ---------- Articles ----------
+function artList() {
+  const F = S.art;
+  const sorts = { nom: (x, y) => x.name.localeCompare(y.name, 'fr'), stock: (x, y) => x.stock - y.stock, couv: (x, y) => (x.stock > 0) - (y.stock > 0) || x.cv - y.cv || x.name.localeCompare(y.name, 'fr'), sup: (x, y) => (x.supN || '~').localeCompare(y.supN || '~', 'fr') || x.name.localeCompare(y.name, 'fr') };
+  const base = F.archived ? D.arts.filter((a) => !a.active) : D.active;
+  return base.filter((a) => (!F.fam || a.family_id === +F.fam) && (!F.sup || (F.sup === '0' ? !a.supplier_id : a.supplier_id === +F.sup)) && (F.st === 'low' ? a.lo : F.st === 'out' ? a.stock <= 0 : F.st === 'ok' ? !a.lo : F.st === 'exp' ? a.expired > 0 : true)).sort((x, y) => sorts[F.sort](x, y) * F.dir);
+}
 function vArt() {
   const F = S.art;
-  const sorts = { nom: (x, y) => x.name.localeCompare(y.name, 'fr'), stock: (x, y) => x.stock - y.stock, couv: (x, y) => (x.stock > 0) - (y.stock > 0) || x.cv - y.cv || x.name.localeCompare(y.name, 'fr') };
-  const base = S.data.articles.length && F.archived ? D.arts.filter((a) => !a.active) : D.active;
-  const list = base.filter((a) => (!F.fam || a.family_id === +F.fam) && (!F.sup || a.supplier_id === +F.sup) && (F.st === 'low' ? a.lo : F.st === 'out' ? a.stock <= 0 : F.st === 'ok' ? !a.lo : F.st === 'exp' ? a.expired > 0 : true)).sort((x, y) => sorts[F.sort](x, y) * F.dir);
+  const base = F.archived ? D.arts.filter((a) => !a.active) : D.active;
+  const list = artList();
+  const CA = can('articles'), sel = F.sel; for (const i of [...sel]) if (!D.byId.has(i)) sel.delete(i);
+  const allSel = list.length && list.every((a) => sel.has(a.id));
   const ar = (k) => (F.sort === k ? (F.dir > 0 ? ' ↑' : ' ↓') : '');
   const chips = [['', 'Tous'], ['low', 'Sous le seuil'], ['out', 'En rupture'], ['ok', 'Stock suffisant'], ['exp', 'Avec périmés']];
   const shown = list.slice(0, 400);
   return `<div class="hd"><div><h1>Articles</h1><p class="mut">${N(list.length)} sur ${N(base.length)}${F.sort === 'couv' ? ', les plus urgents en premier' : ''}</p></div>
-    <div class="row">${can(2) ? '<a class="btn" href="/api/export?kind=articles">Exporter (Excel)</a><button class="btn p" data-a="newArt">Nouvel article</button>' : ''}</div></div>
+    <div class="row">${can('export') ? '<a class="btn" href="/api/export?kind=articles">Exporter (Excel)</a>' : ''}${can('articles') ? '<button class="btn p" data-a="newArt">Nouvel article</button>' : ''}</div></div>
   <div class="col">
     <div class="row">${chips.map(([k, l]) => `<button class="chip ${F.st === k ? 'on' : ''}" data-a="setF" data-k="st" data-val="${k}">${l}</button>`).join('')}</div>
     <div class="row">${S.data.families.filter((f) => f.active).map((f) => `<button class="chip ${+F.fam === f.id ? 'on' : ''}" data-a="setF" data-k="fam" data-val="${+F.fam === f.id ? '' : f.id}"><span class="dot" style="background:${f.color}"></span>${esc(f.name)}</button>`).join('')}</div>
-    <div class="row"><select class="in s" style="width:auto" data-b="art.sup" data-r aria-label="Fournisseur"><option value="">Tous les fournisseurs</option>${S.data.suppliers.filter((s) => s.active).map((s) => `<option value="${s.id}" ${+F.sup === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+    <div class="row"><select class="in s" style="width:auto" data-b="art.sup" data-r aria-label="Fournisseur"><option value="">Tous les fournisseurs</option><option value="0" ${F.sup === '0' ? 'selected' : ''}>Sans fournisseur</option>${S.data.suppliers.filter((s) => s.active).map((s) => `<option value="${s.id}" ${+F.sup === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
     <label class="chk sm"><input type="checkbox" data-b="art.archived" data-r ${F.archived ? 'checked' : ''}> Voir les articles archivés</label></div>
   </div>
+  ${CA && sel.size ? `<div class="note row" style="position:sticky;top:-26px;z-index:4"><b>${plural(sel.size, 'article sélectionné', 'articles sélectionnés')}</b>
+    <select class="in s" style="width:auto" id="bulkSup" aria-label="Fournisseur"><option value="-">Fournisseur…</option><option value="">Aucun</option>${S.data.suppliers.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button class="btn s" data-a="bulkSup">Attribuer</button>
+    <select class="in s" style="width:auto" id="bulkFam" aria-label="Famille"><option value="-">Famille…</option>${S.data.families.filter((f) => f.active).map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select><button class="btn s" data-a="bulkFam">Déplacer</button>
+    <button class="lnk" data-a="selNone">Tout désélectionner</button></div>` : ''}
   ${list.length ? `<div class="wrap"><table class="t"><thead><tr>
-    <th style="width:38%"><button data-a="sort" data-k="nom">Article${ar('nom')}</button></th>
+    ${CA ? `<th style="width:36px"><input type="checkbox" aria-label="Tout sélectionner" data-a="selAll" ${allSel ? 'checked' : ''} style="width:18px;height:18px"></th>` : ''}
+    <th style="width:36%"><button data-a="sort" data-k="nom">Article${ar('nom')}</button></th>
     <th style="width:15%"><button data-a="sort" data-k="stock">En stock${ar('stock')}</button></th>
     <th style="width:14%"><button data-a="sort" data-k="couv">Tient encore${ar('couv')}</button></th>
     <th class="hs" style="width:13%">Péremption</th><th class="r" style="width:20%"></th></tr></thead><tbody>
-    ${shown.map((a) => `<tr><td><button class="art" data-a="openArt" data-id="${a.id}">${tube(a)}<span><span class="n">${esc(a.name)}</span><span class="sm mut">${esc(a.code)}, ${esc(a.famN)}</span></span></button></td>
+    ${shown.map((a) => `<tr>${CA ? `<td><input type="checkbox" aria-label="Sélectionner ${esc(a.name)}" data-a="selTog" data-id="${a.id}" ${sel.has(a.id) ? 'checked' : ''} style="width:18px;height:18px"></td>` : ''}<td><button class="art" data-a="openArt" data-id="${a.id}">${tube(a)}<span><span class="n">${esc(a.name)}</span><span class="sm mut">${esc(a.code)}, ${esc(a.famN)}${a.supN ? ', ' + esc(a.supN) : ''}</span></span></button></td>
       <td><span class="${a.sCls}">${U(a.stock, a.unit)}</span><br><span class="sm mut">seuil ${N(a.threshold)}${a.expired ? `, <span class="bad">${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</span></td>
       <td><span class="${a.sCls}">${a.couv}</span>${a.onOrder ? '<br><span class="tag blue">En commande</span>' : ''}</td>
       <td class="hs"><span class="${a.next ? eCls(a.next.expiry) : 'mut'}">${a.next ? FD(a.next.expiry) : a.lots.length ? '—' : 'Pas de lot'}</span></td>
-      <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:8px">${a.active ? `<button class="btn s" data-a="toSlip" data-id="${a.id}" ${a.stock > 0 ? '' : 'disabled'}>Sortir</button>${can(2) ? `<button class="btn s" data-a="toOrder" data-id="${a.id}">Commander</button>` : ''}` : (can(2) ? `<button class="btn s" data-a="restoreArt" data-id="${a.id}">Réactiver</button>` : '')}</div></td></tr>`).join('')}
+      <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:8px">${a.active ? `${can('sortie') ? `<button class="btn s" data-a="toSlip" data-id="${a.id}" ${a.stock > 0 ? '' : 'disabled'}>Sortir</button>` : ''}${can('commandes') ? `<button class="btn s" data-a="toOrder" data-id="${a.id}">Commander</button>` : ''}` : (can('articles') ? `<button class="btn s" data-a="restoreArt" data-id="${a.id}">Réactiver</button>` : '')}</div></td></tr>`).join('')}
   </tbody></table></div>${list.length > shown.length ? `<p class="mut">${N(list.length - shown.length)} articles de plus : affinez avec les filtres ou la recherche.</p>` : ''}`
-  : `<div class="empty"><p class="b">${base.length ? 'Aucun article avec ces filtres' : 'Aucun article pour le moment'}</p>${base.length ? '<button class="lnk" data-a="clearF">Effacer les filtres</button>' : can(3) ? '<p class="mut">Créez-en un avec « Nouvel article », ou importez votre liste ForLab dans Réglages.</p>' : ''}</div>`}`;
+  : `<div class="empty"><p class="b">${base.length ? 'Aucun article avec ces filtres' : 'Aucun article pour le moment'}</p>${base.length ? '<button class="lnk" data-a="clearF">Effacer les filtres</button>' : can('articles') ? '<p class="mut">Créez-en un avec « Nouvel article », ou importez votre liste ForLab dans Réglages.</p>' : ''}</div>`}`;
 }
 
 function detView() {
@@ -251,10 +263,10 @@ function detView() {
     <div class="${a.sCls}">${a.stock <= 0 ? 'En rupture' : a.lo ? 'Sous le seuil, tient encore ' + a.couv : a.cv === Infinity ? 'Aucune sortie ces 3 derniers mois' : 'Tient encore ' + a.couv}</div>
     <div class="sm mut">${a.conso ? N(a.conso) + ' utilisés par mois en moyenne' : 'Pas encore de consommation mesurée'}${a.onOrder ? `, ${N(a.onOrder)} en commande` : ''}</div>
     ${a.expired ? `<div class="sm bad">${U(a.expired, a.unit)} périmé${a.expired > 1 ? 's' : ''} encore en stock</div>` : ''}</div>
-    <div class="row"><span>Seuil</span>${can(2) ? `<div class="st"><button aria-label="Baisser le seuil" data-a="thr" data-d="-1">−</button><input aria-label="Seuil" value="${N(a.threshold)}" data-a2="thrSet" inputmode="decimal"><button aria-label="Monter le seuil" data-a="thr" data-d="1">+</button></div>` : `<b>${N(a.threshold)}</b>`}</div></div></div>
-  ${a.active ? `<div class="row"><button class="btn p" style="flex:1" data-a="toSlip" data-id="${a.id}" ${a.stock > 0 ? '' : 'disabled'}>Sortir</button>${can(2) ? `<button class="btn" style="flex:1" data-a="toOrder" data-id="${a.id}">Commander</button><button class="btn" data-a="editArt" data-id="${a.id}">Modifier</button>` : ''}</div>` : (can(2) ? `<button class="btn" data-a="restoreArt" data-id="${a.id}">Réactiver l'article</button>` : '')}
+    <div class="row"><span>Seuil</span>${can('articles') ? `<div class="st"><button aria-label="Baisser le seuil" data-a="thr" data-d="-1">−</button><input aria-label="Seuil" value="${N(a.threshold)}" data-a2="thrSet" inputmode="decimal"><button aria-label="Monter le seuil" data-a="thr" data-d="1">+</button></div>` : `<b>${N(a.threshold)}</b>`}</div></div></div>
+  ${a.active ? `<div class="row">${can('sortie') ? `<button class="btn p" style="flex:1" data-a="toSlip" data-id="${a.id}" ${a.stock > 0 ? '' : 'disabled'}>Sortir</button>` : ''}${can('commandes') ? `<button class="btn" style="flex:1" data-a="toOrder" data-id="${a.id}">Commander</button>` : ''}${can('articles') ? `<button class="btn" data-a="editArt" data-id="${a.id}">Modifier</button>` : ''}</div>` : (can('articles') ? `<button class="btn" data-a="restoreArt" data-id="${a.id}">Réactiver l'article</button>` : '')}
   <div class="col"><h3>Lots en stock</h3><div>${lots.map((l) => `<div class="li"><div class="g"><span class="b">${esc(l.lot)}</span> ${l === firstGood && lots.length > 1 ? '<span class="tag blue">À utiliser d\'abord</span>' : ''}<div class="sm mut">${U(l.qty, a.unit)}${l.expiry ? ', péremption ' + FD(l.expiry) : ''}</div></div><span class="${eCls(l.expiry)}">${when(l.expiry)}</span>
-    ${can(2) ? `<button class="lnk" data-a="editLot" data-id="${l.id}">Corriger</button><button class="lnk" style="color:#b00f4b" data-a="retireLot" data-id="${l.id}">Retirer</button>` : ''}</div>`).join('') || '<div class="empty">Aucun lot en stock.</div>'}</div></div>
+    ${can('articles') ? `<button class="lnk" data-a="editLot" data-id="${l.id}">Corriger</button>` : ''}${can('lots_retirer') ? `<button class="lnk" style="color:#b00f4b" data-a="retireLot" data-id="${l.id}">Retirer</button>` : ''}</div>`).join('') || '<div class="empty">Aucun lot en stock.</div>'}</div></div>
   <div class="col"><h3>Achat</h3><div><div class="tot"><span class="mut">Fournisseur</span><span>${esc(a.supN || 'Non renseigné')}</span></div><div class="tot"><span class="mut">Prix d'achat HT</span><span>${DH(a.price)}</span></div><div class="tot"><span class="mut">TVA</span><span>${N(a.vat)} %</span></div>${a.barcode ? `<div class="tot"><span class="mut">Code-barres</span><span>${esc(a.barcode)}</span></div>` : ''}</div>${a.notes ? `<p class="sm">${esc(a.notes)}</p>` : ''}</div>
   <div class="col"><h3>Mouvements</h3><div>${mv === null ? '<p class="mut">Chargement…</p>' : mv.length ? mv.slice(0, 40).map((m) => `<div class="li"><div class="g">${KIND[m.kind] || m.kind}${m.note ? ', ' + esc(m.note) : ''}<div class="sm mut">${FDT(m.at)}${m.lot ? ', lot ' + esc(m.lot) : ''}${m.user ? ', ' + esc(m.user) : ''}</div></div><span class="b ${m.qty > 0 ? 'ok' : ''}">${m.qty > 0 ? '+' : '−'}${N(Math.abs(m.qty))}</span></div>`).join('') : '<p class="mut">Aucun mouvement.</p>'}</div></div>
   </aside>`;
@@ -268,7 +280,7 @@ function artForm() {
   <label class="fld">Désignation<input class="in" id="f-name" value="${esc(f.name)}" data-b="modal.v.name" required></label>
   <div class="f2"><label class="fld">Code<input class="in" value="${esc(f.code)}" data-b="modal.v.code" placeholder="Automatique si vide"></label><label class="fld">Code-barres<input class="in" value="${esc(f.barcode)}" data-b="modal.v.barcode" placeholder="Scannez une boîte"></label></div>
   <div class="col" style="gap:8px"><span class="b sm">Famille</span><div class="row">${S.data.families.filter((x) => x.active || x.id === +f.family_id).map((x) => `<button type="button" class="chip ${+f.family_id === x.id ? 'on' : ''}" data-a="formFam" data-id="${x.id}"><span class="dot" style="background:${x.color}"></span>${esc(x.name)}</button>`).join('')}</div></div>
-  <div class="f2"><label class="fld">Fournisseur<select class="in" data-b="modal.v.supplier_id"><option value="">Aucun</option>${S.data.suppliers.filter((s) => s.active || s.id === +f.supplier_id).map((s) => `<option value="${s.id}" ${+f.supplier_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+  <div class="f2"><label class="fld"><span class="row" style="justify-content:space-between">Fournisseur${can('fournisseurs') ? '<button type="button" class="lnk" style="min-height:0" data-a="supQuick">+ Nouveau</button>' : ''}</span><select class="in" data-b="modal.v.supplier_id"><option value="">Aucun</option>${S.data.suppliers.filter((s) => s.active || s.id === +f.supplier_id).map((s) => `<option value="${s.id}" ${+f.supplier_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
   <label class="fld">Unité<input class="in" list="units" value="${esc(f.unit)}" data-b="modal.v.unit"></label>
   <label class="fld">Seuil d'alerte<input class="in" inputmode="decimal" value="${esc(f.threshold)}" data-b="modal.v.threshold"></label>
   <label class="fld">Prix d'achat HT (DH)<input class="in" inputmode="decimal" value="${esc(f.price)}" data-b="modal.v.price"></label>
@@ -317,7 +329,7 @@ function vSor() {
   <section class="col"><h2>Bons récents</h2>${S.data.slips.length ? `<div class="wrap"><table class="t"><thead><tr><th>N°</th><th>Date</th><th>Paillasse</th><th class="hs">Contenu</th><th class="hs">Par</th><th></th></tr></thead><tbody>
     ${S.data.slips.slice(0, 25).map((s) => `<tr class="${s.cancelled_at ? 'off' : ''}"><td class="b">${esc(s.no)}</td><td>${FDT(s.at)}</td><td>${esc(s.bench)} ${s.kind === 'R' ? '<span class="tag amb">Retour</span>' : ''}${s.cancelled_at ? ' <span class="tag">Annulé</span>' : ''}</td>
       <td class="hs sm">${esc(slipText(s))}</td><td class="hs sm">${esc(s.user || '')}</td>
-      <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px"><button class="btn s" data-a="printSlip" data-id="${s.id}">Imprimer</button>${!s.cancelled_at && can(2) ? `<button class="btn s d" data-a="cancelSlip" data-id="${s.id}">Annuler</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Aucun bon pour le moment.</p>'}</section>`;
+      <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px"><button class="btn s" data-a="printSlip" data-id="${s.id}">Imprimer</button>${!s.cancelled_at && can('sortie_annuler') ? `<button class="btn s d" data-a="cancelSlip" data-id="${s.id}">Annuler</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Aucun bon pour le moment.</p>'}</section>`;
 }
 function slipText(s) { const m = new Map(); for (const l of s.lines) m.set(l.article_id, (m.get(l.article_id) || 0) + l.qty); return [...m].map(([id, q]) => art(id).name + ' × ' + N(q)).join(', '); }
 function addSlip(id, lotId) {
@@ -420,23 +432,35 @@ function vPer() {
   return `<div class="hd"><div><h1>${D.soon.length ? plural(D.soon.length, 'lot périmé ou proche de la date', 'lots périmés ou proches de la date') : 'Aucun lot proche de la date'}</h1><p class="mut">Valeur d'achat des lots qui périment, mois par mois. Touchez un mois pour filtrer.</p></div><a class="btn" href="/api/export?kind=lots">Exporter les lots</a></div>
   <div class="mon">${ms.map((m, i) => `<button class="${S.per.month === m[0] ? 'on' : ''}" data-a="perM" data-m="${m[0]}" aria-pressed="${S.per.month === m[0]}"><span class="sm b">${vals[i] ? N(Math.round(vals[i])) + ' DH' : '0'}</span><i style="height:${Math.max(3, vals[i] / mx * 120)}px;background:${i === 0 ? '#b00f4b' : i < 3 ? '#e0a100' : '#8fa9ea'}"></i><span class="sm">${m[1]}</span></button>`).join('')}</div>
   ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:40%">Article</th><th class="hs">Quantité</th><th>Péremption</th><th class="r"></th></tr></thead><tbody>${list.slice(0, 500).map((l) => { const bad = days(l.expiry) < 0; return `<tr><td><button class="art" data-a="openArt" data-id="${l.a.id}"><span class="dot" style="background:${l.a.c}"></span><span><span class="n">${esc(l.a.name)}</span><span class="sm mut">Lot ${esc(l.lot)}</span></span></button></td><td class="hs">${U(l.qty, l.a.unit)}</td><td><span class="${eCls(l.expiry)}">${when(l.expiry)}</span><br><span class="sm mut">${FD(l.expiry)}</span></td>
-    <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px">${bad ? (can(2) ? `<button class="btn s d" data-a="retireLot" data-id="${l.id}">Retirer</button>` : '') : `<button class="btn s" data-a="toSlip" data-id="${l.a.id}" data-lot="${l.id}">Sortir</button>`}${can(2) ? `<button class="btn s" data-a="editLot" data-id="${l.id}">Corriger</button>` : ''}</div></td></tr>`; }).join('')}</tbody></table></div>`
+    <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px">${bad ? (can('lots_retirer') ? `<button class="btn s d" data-a="retireLot" data-id="${l.id}">Retirer</button>` : '') : can('sortie') ? `<button class="btn s" data-a="toSlip" data-id="${l.a.id}" data-lot="${l.id}">Sortir</button>` : ''}${can('articles') ? `<button class="btn s" data-a="editLot" data-id="${l.id}">Corriger</button>` : ''}</div></td></tr>`; }).join('')}</tbody></table></div>`
   : `<div class="empty"><p class="b">Aucun lot ne périme à cette date</p>${S.per.month ? '<button class="lnk" data-a="perM" data-m="">Voir tous les mois</button>' : ''}</div>`}`;
 }
 
 // ---------- Inventaire ----------
+function invGroups() {
+  if (S.inv.by === 'sup') {
+    const g = S.data.suppliers.filter((s) => s.active || D.active.some((a) => a.supplier_id === s.id)).map((s) => ({ id: s.id, name: s.name, color: '#5b6bd6' }));
+    if (D.active.some((a) => !a.supplier_id)) g.push({ id: 0, name: 'Sans fournisseur', color: '#9aa5b1' });
+    return g;
+  }
+  const g = S.data.families.filter((f) => f.active).map((f) => ({ id: f.id, name: f.name, color: f.color }));
+  if (D.active.some((a) => !a.family_id)) g.push({ id: 0, name: 'Sans famille', color: '#9aa5b1' });
+  return g;
+}
+function invGroupsShown() { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; return invGroups().filter((g) => g.id === S.inv.key || D.active.some((a) => (a[k] || 0) === g.id)); }
+function invList() { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; return D.active.filter((a) => (a[k] || 0) === S.inv.key).sort((x, y) => x.name.localeCompare(y.name, 'fr')); }
 function vInv() {
-  const fams = S.data.families.filter((f) => f.active);
-  if (S.inv.fam === null) S.inv.fam = fams[0] ? fams[0].id : 0;
-  const list = D.active.filter((a) => (a.family_id || 0) === S.inv.fam).sort((x, y) => x.name.localeCompare(y.name, 'fr'));
+  let groups = invGroupsShown();
+  if (S.inv.key === null || !groups.some((g) => g.id === S.inv.key)) { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; const g = groups.find((x) => D.active.some((a) => (a[k] || 0) === x.id)) || groups[0]; S.inv.key = g ? g.id : 0; groups = invGroupsShown(); }
+  const list = invList();
   const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== '');
-  const noFam = D.active.some((a) => !a.family_id);
-  return `<div class="hd"><div><h1>Inventaire</h1><p class="mut">Comptez une famille à la fois. Seuls les articles comptés seront corrigés. Le théorique inclut les boîtes périmées encore en stock.</p></div>
+  return `<div class="hd"><div><h1>Inventaire</h1><p class="mut">Comptez un groupe à la fois. Seuls les articles comptés seront corrigés. Le théorique inclut les boîtes périmées encore en stock.</p></div>
     <div class="row"><button class="btn" data-a="printInv">Imprimer la feuille de comptage</button><button class="btn p" data-a="invOk" ${ck.length ? '' : 'disabled'}>${ck.length ? 'Valider ' + plural(ck.length, 'comptage', 'comptages') : 'Valider les comptages'}</button></div></div>
-  <div class="row">${fams.map((f) => `<button class="chip ${S.inv.fam === f.id ? 'on' : ''}" data-a="invFam" data-id="${f.id}"><span class="dot" style="background:${f.color}"></span>${esc(f.name)}</button>`).join('')}${noFam ? `<button class="chip ${S.inv.fam === 0 ? 'on' : ''}" data-a="invFam" data-id="0">Sans famille</button>` : ''}</div>
-  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:46%">Article</th><th>Théorique</th><th>Compté</th><th>Écart</th></tr></thead><tbody>${list.map((a) => { const th = a.stock + a.expired; const c = S.inv.cnt[a.id]; const has = c !== undefined && c !== ''; const e = has ? Math.round((num(c) - th) * 1000) / 1000 : 0; return `<tr><td><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}</span></td><td>${U(th, a.unit)}${a.expired ? `<br><span class="sm bad">dont ${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</td>
-    <td><input class="in s" style="max-width:110px" inputmode="decimal" aria-label="Compté, ${esc(a.name)}" id="ic-${a.id}" value="${esc(c ?? '')}" data-b="inv.cnt.${a.id}" data-r2></td><td class="${e ? 'warn' : 'mut'}" id="ec-${a.id}">${!has ? '' : e === 0 ? 'Juste' : (e > 0 ? '+' : '−') + N(Math.abs(e))}</td></tr>`; }).join('')}</tbody></table></div>`
-    : '<div class="empty"><p class="b">Aucun article dans cette famille</p></div>'}
+  <div class="row"><span class="sm mut">Grouper par</span><button class="chip ${S.inv.by === 'fam' ? 'on' : ''}" data-a="invBy" data-k="fam">Famille</button><button class="chip ${S.inv.by === 'sup' ? 'on' : ''}" data-a="invBy" data-k="sup">Fournisseur</button></div>
+  <div class="row">${groups.map((f) => `<button class="chip ${S.inv.key === f.id ? 'on' : ''}" data-a="invFam" data-id="${f.id}">${S.inv.by === 'fam' ? `<span class="dot" style="background:${f.color}"></span>` : ''}${esc(f.name)} <span class="sm" style="opacity:.75">${D.active.filter((a) => (a[S.inv.by === 'sup' ? 'supplier_id' : 'family_id'] || 0) === f.id).length}</span></button>`).join('') || '<span class="mut">Aucun groupe.</span>'}</div>
+  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:46%">Article</th><th>Théorique</th><th>Compté</th><th>Écart</th></tr></thead><tbody>${list.map((a) => { const th = a.stock + a.expired; const c = S.inv.cnt[a.id]; const has = c !== undefined && c !== ''; const e = has ? Math.round((num(c) - th) * 1000) / 1000 : 0; return `<tr><td><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${esc(S.inv.by === 'sup' ? a.famN : (a.supN || 'sans fournisseur'))}</span></td><td>${U(th, a.unit)}${a.expired ? `<br><span class="sm bad">dont ${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</td>
+    <td><input class="in s" style="max-width:110px" inputmode="decimal" aria-label="Compté, ${esc(a.name)}" id="ic-${a.id}" value="${esc(c ?? '')}" data-b="inv.cnt.${a.id}" data-r2></td><td class="${e ? 'warn' : 'mut'}">${!has ? '' : e === 0 ? 'Juste' : (e > 0 ? '+' : '−') + N(Math.abs(e))}</td></tr>`; }).join('')}</tbody></table></div>`
+    : '<div class="empty"><p class="b">Aucun article dans ce groupe</p></div>'}
   ${S.data.counts.length ? `<section class="col"><h2>Inventaires passés</h2><div>${S.data.counts.slice(0, 8).map((c) => `<div class="li"><div class="g"><b>${esc(c.family_id ? (D.fam.get(c.family_id) || {}).name : 'Divers')}</b><div class="sm mut">${FDT(c.at)}, ${esc(c.user || '')}</div></div><span>${plural(c.lines, 'article compté', 'articles comptés')}, ${plural(c.diffs, 'écart', 'écarts')}</span></div>`).join('')}</div></section>` : ''}`;
 }
 
@@ -478,7 +502,7 @@ function vFou() {
   const bal = (id) => S.data.invoices.filter((f) => f.supplier_id === id && !f.paid_at).reduce((t, f) => t + f.amount, 0) - S.data.credits.filter((c) => c.supplier_id === id).reduce((t, c) => t + c.amount, 0);
   const list = S.data.suppliers.filter((s) => s.active);
   return `<div class="hd"><h1>Fournisseurs</h1><button class="btn p" data-a="supEdit" data-id="">Nouveau fournisseur</button></div>
-  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:28%">Fournisseur</th><th class="hs">Contact</th><th class="hs">Articles</th><th class="r">Solde dû</th><th class="r"></th></tr></thead><tbody>${list.map((s) => `<tr><td><b>${esc(s.name)}</b><br><span class="sm mut">Livre en ${s.delay} jour${s.delay > 1 ? 's' : ''} environ</span></td><td class="hs sm">${esc(s.phone)}${s.email ? '<br>' + esc(s.email) : ''}</td><td class="hs">${D.active.filter((a) => a.supplier_id === s.id).length}</td><td class="r b">${DH(bal(s.id))}</td>
+  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:28%">Fournisseur</th><th class="hs">Contact</th><th class="hs">Articles</th><th class="r">Solde dû</th><th class="r"></th></tr></thead><tbody>${list.map((s) => `<tr><td><b>${esc(s.name)}</b><br><span class="sm mut">Livre en ${s.delay} jour${s.delay > 1 ? 's' : ''} environ</span></td><td class="hs sm">${esc(s.phone)}${s.email ? '<br>' + esc(s.email) : ''}${s.notes ? `<br><span class="mut">${esc(s.notes)}</span>` : ''}</td><td class="hs">${D.active.filter((a) => a.supplier_id === s.id).length}</td><td class="r b">${DH(bal(s.id))}</td>
     <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px"><button class="btn s" data-a="cmdSup" data-id="${s.id}" data-go="1">Commander</button><button class="btn s" data-a="supEdit" data-id="${s.id}">Modifier</button></div></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p class="b">Aucun fournisseur</p><p class="mut">Ajoutez-les ici, ou importez-les depuis ForLab dans Réglages.</p></div>'}`;
 }
 
@@ -486,29 +510,30 @@ function vFou() {
 async function loadHistory() { S.hist.rows = null; try { S.hist.rows = await api('/api/history?limit=1500'); } catch (e) { S.hist.rows = []; } if (S.view === 'his') render(); }
 function vHis() {
   const H = S.hist; const rows = (H.rows || []).filter((m) => (!H.kind || m.kind === H.kind) && (!H.q || norm(m.article + ' ' + (m.lot || '') + ' ' + m.note + ' ' + (m.user || '')).includes(norm(H.q))));
-  return `<div class="hd"><div><h1>Historique des mouvements</h1><p class="mut">Chaque entrée et sortie, avec qui l'a faite. Les 1 500 derniers mouvements sont affichés.</p></div>${can(2) ? '<a class="btn" href="/api/export?kind=movements">Exporter tout (Excel)</a>' : ''}</div>
+  return `<div class="hd"><div><h1>Historique des mouvements</h1><p class="mut">Chaque entrée et sortie, avec qui l'a faite. Les 1 500 derniers mouvements sont affichés.</p></div>${can('export') ? '<a class="btn" href="/api/export?kind=movements">Exporter tout (Excel)</a>' : ''}</div>
   <div class="row"><input class="in" style="max-width:380px" placeholder="Filtrer : article, lot, personne…" value="${esc(H.q)}" data-b="hist.q" data-r id="hq"><select class="in" style="width:auto" data-b="hist.kind" data-r><option value="">Tous les types</option>${Object.entries(KIND).map(([k, l]) => `<option value="${k}" ${H.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
   ${H.rows === null ? '<p class="mut">Chargement…</p>' : rows.length ? `<div class="wrap"><table class="t"><thead><tr><th>Date</th><th>Article</th><th class="hs">Lot</th><th>Type</th><th class="r">Qté</th><th class="hs">Par</th></tr></thead><tbody>${rows.slice(0, 600).map((m) => `<tr><td class="sm">${FDT(m.at)}</td><td><b>${esc(m.article)}</b>${m.note ? `<br><span class="sm mut">${esc(m.note)}</span>` : ''}</td><td class="hs sm">${esc(m.lot || '')}</td><td>${KIND[m.kind] || m.kind}</td><td class="r b ${m.qty > 0 ? 'ok' : ''}">${m.qty > 0 ? '+' : '−'}${N(Math.abs(m.qty))}</td><td class="hs sm">${esc(m.user || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p class="b">Aucun mouvement</p></div>'}`;
 }
 
 // ---------- Réglages ----------
 function vSet() {
-  const st = S.data.settings, A3 = can(3), A2 = can(2);
+  const st = S.data.settings, A3 = can('admin');
   const section = (t, body) => `<section class="col" style="gap:12px"><h2>${t}</h2>${body}</section>`;
   return `<div class="hd"><h1>Réglages</h1></div>
   <div class="two"><div class="col" style="gap:32px">
     ${A3 ? section('Laboratoire', `<div class="f2"><label class="fld">Nom<input class="in" id="s-lab" value="${esc(st.labName)}"></label><label class="fld">Biologiste responsable<input class="in" id="s-bio" value="${esc(st.bio)}"></label><label class="fld">Délai de paiement (jours)<input class="in" id="s-due" inputmode="numeric" value="${esc(st.dueDays)}"></label></div><div><button class="btn" data-a="saveSet">Enregistrer</button></div>`) : ''}
-    ${section('Mon compte', `<p>${esc(S.data.me.name)}, ${ROLE[S.data.me.role]}</p><div><button class="btn" data-a="myPin">Changer mon code</button></div>`)}
-    ${A3 ? section('Utilisateurs', `<div class="wrap"><table class="t"><thead><tr><th>Nom</th><th>Rôle</th><th></th></tr></thead><tbody>${S.data.users.map((u) => `<tr class="${u.active ? '' : 'off'}"><td class="b">${esc(u.name)}</td><td>${ROLE[u.role]}${u.active ? '' : ' (désactivé)'}</td><td class="r"><button class="btn s" data-a="userEdit" data-id="${u.id}">${u.active ? 'Modifier' : 'Réactiver'}</button></td></tr>`).join('')}</tbody></table></div>
-      <p class="sm mut">Administrateur : tout. Responsable stock : commandes, livraisons, inventaire, fournisseurs, factures. Technicien : sorties, retours et consultation.</p><div><button class="btn" data-a="userEdit" data-id="">Ajouter un utilisateur</button></div>`) : ''}
-    ${A2 ? section('Paillasses', `<div>${S.data.benches.map((b) => `<div class="li"><span class="g">${esc(b.name)}</span><button class="x" aria-label="Supprimer ${esc(b.name)}" data-a="benchDel" data-id="${b.id}">${ic('x')}</button></div>`).join('')}</div><div class="row"><input class="in" style="max-width:280px" id="newBench" placeholder="Nouvelle paillasse"><button class="btn" data-a="benchAdd">Ajouter</button></div>`) : ''}
-    ${A2 ? section('Laboratoires partenaires', `<div>${S.data.labs.filter((l) => l.active).map((l) => `<div class="li"><div class="g"><b>${esc(l.name)}</b>${l.phone ? `<div class="sm mut">${esc(l.phone)}</div>` : ''}</div><button class="lnk" data-a="labEdit" data-id="${l.id}">Modifier</button><button class="x" aria-label="Supprimer ${esc(l.name)}" data-a="labDel" data-id="${l.id}">${ic('x')}</button></div>`).join('') || '<p class="mut">Aucun laboratoire.</p>'}</div><div><button class="btn" data-a="labNew">Ajouter un laboratoire</button></div>`) : ''}
+    ${section('Mon compte', `<p>${esc(S.data.me.name)}, ${esc(roleName(S.data.me.role))}</p><div><button class="btn" data-a="myPin">Changer mon code</button></div>`)}
+    ${A3 ? section('Utilisateurs', `<div class="wrap"><table class="t"><thead><tr><th>Nom</th><th>Rôle</th><th></th></tr></thead><tbody>${S.data.users.map((u) => `<tr class="${u.active ? '' : 'off'}"><td class="b">${esc(u.name)}</td><td>${esc(roleName(u.role))}${u.active ? '' : ' (désactivé)'}</td><td class="r"><button class="btn s" data-a="userEdit" data-id="${u.id}">${u.active ? 'Modifier' : 'Réactiver'}</button></td></tr>`).join('')}</tbody></table></div>
+      <div><button class="btn" data-a="userEdit" data-id="">Ajouter un utilisateur</button></div>`) : ''}
+    ${A3 ? section('Rôles et droits', `<p class="sm mut">Tout le monde peut consulter le stock, les péremptions et l'historique. Le reste dépend du rôle.</p><div>${S.data.roles.map((r) => { const n = S.data.users.filter((u) => u.role === r.id && u.active).length; return `<div class="li"><div class="g"><b>${esc(r.name)}</b><div class="sm mut">${r.locked ? 'Tous les droits' : r.perms.length ? esc(r.perms.map((p) => PSHORT[p] || p).join(', ')) : 'Consultation seulement'}</div></div><span class="sm mut">${plural(n, 'utilisateur', 'utilisateurs')}</span><button class="lnk" data-a="roleEdit" data-id="${esc(r.id)}">${r.locked ? 'Renommer' : 'Modifier'}</button></div>`; }).join('')}</div><div><button class="btn" data-a="roleEdit" data-id="">Ajouter un rôle</button></div>`) : ''}
+    ${can('paillasses') ? section('Paillasses', `<div>${S.data.benches.map((b) => `<div class="li"><span class="g">${esc(b.name)}</span><button class="x" aria-label="Supprimer ${esc(b.name)}" data-a="benchDel" data-id="${b.id}">${ic('x')}</button></div>`).join('')}</div><div class="row"><input class="in" style="max-width:280px" id="newBench" placeholder="Nouvelle paillasse"><button class="btn" data-a="benchAdd">Ajouter</button></div>`) : ''}
+    ${can('fournisseurs') ? section('Laboratoires partenaires', `<div>${S.data.labs.filter((l) => l.active).map((l) => `<div class="li"><div class="g"><b>${esc(l.name)}</b>${l.phone ? `<div class="sm mut">${esc(l.phone)}</div>` : ''}</div><button class="lnk" data-a="labEdit" data-id="${l.id}">Modifier</button><button class="x" aria-label="Supprimer ${esc(l.name)}" data-a="labDel" data-id="${l.id}">${ic('x')}</button></div>`).join('') || '<p class="mut">Aucun laboratoire.</p>'}</div><div><button class="btn" data-a="labNew">Ajouter un laboratoire</button></div>`) : ''}
   </div><div class="col" style="gap:32px">
     ${section("Familles d'articles", `<div>${S.data.families.filter((f) => f.active).map((f) => `<div class="li"><span class="dot" style="background:${f.color}"></span><span class="g">${esc(f.name)}</span><span class="mut sm">${plural(D.active.filter((a) => a.family_id === f.id).length, 'article', 'articles')}</span>${A3 ? `<button class="lnk" data-a="famEdit" data-id="${f.id}">Modifier</button>` : ''}</div>`).join('')}</div>${A3 ? '<div><button class="btn" data-a="famEdit" data-id="">Ajouter une famille</button></div>' : ''}`)}
     ${A3 ? section('Importer depuis ForLab', `<p class="sm">Dans ForLab, exportez la liste des articles (ou des fournisseurs) vers Excel, enregistrez-la en CSV, puis choisissez le fichier. Colonnes reconnues : Code, Désignation, Famille, Fournisseur, Stock, Seuil ou Stock min, Prix achat, TVA, Unité, Code-barres, Lot, Péremption. Vous verrez un aperçu avant l'import.</p>
       <div class="row"><select class="in" style="width:auto" id="impKind"><option value="articles">Articles</option><option value="suppliers">Fournisseurs</option></select><label class="btn">Choisir un fichier CSV<input type="file" accept=".csv,.txt,text/csv" id="impFile" hidden></label></div>`) : ''}
-    ${A2 ? section('Exporter vers Excel', `<div class="row">${[['articles', 'Articles et stocks'], ['lots', 'Lots'], ['movements', 'Mouvements'], ['orders', 'Commandes'], ['invoices', 'Factures']].map(([k, l]) => `<a class="btn s" href="/api/export?kind=${k}">${l}</a>`).join('')}</div><p class="sm mut">Fichiers CSV qui s'ouvrent dans Excel.</p>`) : ''}
-    ${A2 ? section('Sauvegardes', `<p class="sm">Une copie de la base est faite automatiquement chaque jour dans le dossier <b>sauvegardes</b> (les 30 dernières sont gardées). Copiez ce dossier sur une clé USB de temps en temps.</p>
+    ${can('export') ? section('Exporter vers Excel', `<div class="row">${[['articles', 'Articles et stocks'], ['lots', 'Lots'], ['movements', 'Mouvements'], ['orders', 'Commandes'], ['invoices', 'Factures']].map(([k, l]) => `<a class="btn s" href="/api/export?kind=${k}">${l}</a>`).join('')}</div><p class="sm mut">Fichiers CSV qui s'ouvrent dans Excel.</p>`) : ''}
+    ${can('export') ? section('Sauvegardes', `<p class="sm">Une copie de la base est faite automatiquement chaque jour dans le dossier <b>sauvegardes</b> (les 30 dernières sont gardées). Copiez ce dossier sur une clé USB de temps en temps.</p>
       <p class="sm mut">Dernière sauvegarde : ${esc(FDT(S.data.lastBackup) || 'aucune')}</p><div><button class="btn" data-a="backup">Sauvegarder maintenant</button></div>
       ${A3 && S.data.backups.length ? `<div style="max-height:260px;overflow:auto">${S.data.backups.slice(0, 40).map((b) => `<div class="li"><span class="g sm">${esc(b.name)}</span><span class="sm mut">${N(Math.round(b.size / 1024))} Ko</span><button class="btn s" data-a="restore" data-f="${esc(b.name)}">Restaurer</button></div>`).join('')}</div>` : ''}`) : ''}
     ${A3 ? section('Mises à jour', `<p>Version installée : <b>${esc(S.data.version)}</b></p>${S.data.updatesOn ? `<p class="sm mut">L'ordinateur ne se connecte à internet que quand vous cliquez ici. Une sauvegarde est faite avant chaque mise à jour.</p>
@@ -527,6 +552,7 @@ function modalView() {
     return dlg(`<form class="col" style="gap:14px" data-f="modalForm"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2>${esc(m.title)}</h2>${X('close')}</div>
       ${m.text ? `<p>${esc(m.text)}</p>` : ''}
       ${(m.fields || []).map((f, i) => f.type === 'select' ? `<label class="fld">${esc(f.label)}<select class="in" data-b="modal.v.${f.k}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(m.v[f.k]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
+        : f.type === 'perms' ? `<div class="fld">${esc(f.label)}<div class="col" style="gap:2px">${Object.entries(S.data.permLabels).map(([k, l]) => `<label class="chk" style="font-weight:400"><input type="checkbox" ${m.v.perms.includes(k) ? 'checked' : ''} ${f.locked ? 'disabled' : ''} data-a2="permTog" data-k="${k}"> ${esc(l)}</label>`).join('')}</div></div>`
         : f.type === 'colors' ? `<div class="fld">${esc(f.label)}<div class="row">${['#8a63b8', '#4b9bd6', '#3c9468', '#dba514', '#c06a3c', '#7a8794', '#d0457a', '#2a9d9a', '#5b6bd6', '#9c6b3f'].map((c) => `<button type="button" class="sw ${m.v[f.k] === c ? 'on' : ''}" style="background:${c}" data-a="pickColor" data-k="${f.k}" data-c="${c}" aria-label="Couleur ${c}"></button>`).join('')}</div></div>`
         : `<label class="fld">${esc(f.label)}<input class="in" id="mf-${i}" type="${f.type || 'text'}" ${f.type === 'password' ? 'inputmode="numeric" autocomplete="new-password"' : ''} value="${esc(m.v[f.k] ?? '')}" data-b="modal.v.${f.k}" placeholder="${esc(f.ph || '')}"></label>`).join('')}
       ${m.err ? `<p class="bad" role="alert">${esc(m.err)}</p>` : ''}
@@ -605,7 +631,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   const el = e.target;
-  if (e.key === 'Escape') { if (S.modal || S.det) { S.modal = null; S.det = null; render(); return; } if (S.q || S.cmd.pq) { S.q = ''; S.cmd.pq = ''; render(); return; } }
+  if (e.key === 'Escape') { if (S.modal || S.det) { H.close(); return; } if (S.q || S.cmd.pq) { S.q = ''; S.cmd.pq = ''; render(); return; } }
   if (e.key !== 'Enter' || el.tagName === 'TEXTAREA') return;
   if (el.dataset.a2) { e.preventDefault(); H2[el.dataset.a2](el); return; }
   if (el.id === 'q') { e.preventDefault(); const f = findByScan(el.value); const list = D.active.filter((a) => match(a, S.q)); const a = f ? f.a : list[0]; if (a) openArt(a.id); return; }
@@ -625,10 +651,11 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('.find') && (S.q || S.cmd.pq || (S.rec && S.rec.aq) || (S.ech.aq && !S.ech.art))) { S.q = ''; S.cmd.pq = ''; if (S.rec) S.rec.aq = ''; S.ech.aq = ''; if (!e.target.closest('[data-a]')) { render(); return; } }
   const el = e.target.closest('[data-a]'); if (!el) return;
   const fn = H[el.dataset.a]; if (!fn) return;
-  e.preventDefault(); fn({ ...el.dataset, id: el.dataset.id === '' || el.dataset.id === undefined ? el.dataset.id : +el.dataset.id }, el);
+  e.preventDefault(); fn({ ...el.dataset, id: /^\d+$/.test(el.dataset.id || '') ? +el.dataset.id : el.dataset.id }, el);
 });
 
 const H2 = {
+  permTog: (el) => { const p = S.modal.v.perms, k = el.dataset.k; const i = p.indexOf(k); if (el.checked && i < 0) p.push(k); if (!el.checked && i >= 0) p.splice(i, 1); },
   thrSet: (el) => act('article.threshold', { id: S.det, threshold: num(el.value) }),
   slipSet: (el) => { const l = S.sor.lines[+el.dataset.i]; const a = art(l.article_id); let q = num(el.value); if (S.sor.mode === 'S') q = Math.min(q, l.lot_id ? (a.lots.find((x) => x.id === +l.lot_id) || {}).qty || 0 : a.stock); if (q > 0) l.qty = q; else S.sor.lines.splice(+el.dataset.i, 1); render(); },
   draftSet: (el) => act('draft.set', { article_id: +el.dataset.id, qty: Math.max(0, num(el.value)) }, { quiet: true }),
@@ -637,7 +664,7 @@ const H = {
   pickUser: (d) => { S.login.uid = d.id; S.login.err = ''; render(); $('#pin') && $('#pin').focus(); },
   logout: async () => { S.toast = null; S.modal = null; S.det = null; S.view = 'home'; try { await api('/api/logout', {}); } catch (e) {} showLogin(); },
   nav: (d) => go(d.v),
-  close: () => { S.modal = null; S.det = null; render(); },
+  close: () => { const back = S.modal && S.modal.onCancel; S.modal = back || null; if (!back) S.det = null; render(); },
   undo: async () => { const u = S.toast && S.toast.undo; S.toast = null; if (u) { const { type, ...p } = u; await act(type, p); } },
   noToast: () => { S.toast = null; render(); },
   openArt: (d) => openArt(d.id),
@@ -687,9 +714,9 @@ const H = {
     await act('delivery.receive', { ...rc, lines: rc.lines.map((l) => ({ ...l, qty: num(l.qty), price: l.price === '' ? '' : num(l.price) })) }, { then: () => { S.rec = null; } });
   },
   perM: (d) => { S.per.month = d.m && S.per.month !== d.m ? d.m : null; render(); },
-  invFam: (d) => { S.inv.fam = d.id; render(); },
-  invOk: () => { const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== ''); confirmBox('Valider l\'inventaire ?', `${plural(ck.length, 'article compté', 'articles comptés')}. Le stock de chaque article compté sera remplacé par la quantité comptée.`, 'Valider', async () => !!(await act('count.validate', { family_id: S.inv.fam || null, lines: ck.map((k) => ({ article_id: +k, counted: S.inv.cnt[k] })) }, { then: () => { S.inv.cnt = {}; } })), false); },
-  printInv: () => { const list = D.active.filter((a) => (a.family_id || 0) === S.inv.fam).sort((x, y) => x.name.localeCompare(y.name, 'fr')); const f = D.fam.get(S.inv.fam); doPrint(printHead('Feuille de comptage', `${esc(f ? f.name : 'Sans famille')}<br>Date : ${FD(S.data.today)}`) + `<table><thead><tr><th>Code</th><th>Désignation</th><th>Unité</th><th class="r">Théorique</th><th style="width:22%">Compté</th></tr></thead><tbody>${list.map((a) => `<tr><td>${esc(a.code)}</td><td>${esc(a.name)}</td><td>${esc(a.unit)}</td><td class="r">${N(a.stock + a.expired)}</td><td></td></tr>`).join('')}</tbody></table><div class="sig"><span>Compté par</span><span>Vérifié par</span></div>`); },
+  invFam: (d) => { S.inv.key = d.id; render(); },
+  invOk: () => { const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== ''); confirmBox('Valider l\'inventaire ?', `${plural(ck.length, 'article compté', 'articles comptés')}. Le stock de chaque article compté sera remplacé par la quantité comptée.`, 'Valider', async () => !!(await act('count.validate', { family_id: S.inv.by === 'fam' ? S.inv.key || null : null, lines: ck.map((k) => ({ article_id: +k, counted: S.inv.cnt[k] })) }, { then: () => { S.inv.cnt = {}; } })), false); },
+  printInv: () => { const list = invList(); const g = invGroups().find((x) => x.id === S.inv.key); doPrint(printHead('Feuille de comptage', `${esc(g ? g.name : '')}<br>Date : ${FD(S.data.today)}`) + `<table><thead><tr><th>Code</th><th>Désignation</th><th>Unité</th><th class="r">Théorique</th><th style="width:22%">Compté</th></tr></thead><tbody>${list.map((a) => `<tr><td>${esc(a.code)}</td><td>${esc(a.name)}</td><td>${esc(a.unit)}</td><td class="r">${N(a.stock + a.expired)}</td><td></td></tr>`).join('')}</tbody></table><div class="sig"><span>Compté par</span><span>Vérifié par</span></div>`); },
   exDir: (d) => { S.ech.dir = d.d; render(); },
   exArt: (d) => { S.ech.art = d.id ? String(d.id) : ''; S.ech.aq = ''; render(); },
   exOk: async () => { const E = S.ech; if (!E.art) { toast("Choisissez l'article.", null, true); render(); return; } await act('exchange.create', { lab_id: E.lab, article_id: E.art, qty: E.q, dir: E.dir, lot: E.lot, expiry: E.exp }, { then: () => Object.assign(E, { art: '', q: '1', lot: '', exp: '' }) }); },
@@ -707,7 +734,7 @@ const H = {
   pickColor: (d) => { S.modal.v[d.k] = d.c; render(); },
   saveSet: () => act('settings.save', { labName: $('#s-lab').value, bio: $('#s-bio').value, dueDays: $('#s-due').value }),
   myPin: () => openPinChange(false),
-  userEdit: (d) => { const u = d.id ? S.data.users.find((x) => x.id === d.id) : { name: '', role: 'tech' }; openForm({ title: d.id ? "Modifier l'utilisateur" : 'Nouvel utilisateur', ok: 'Enregistrer', v: { id: u.id || '', name: u.name, role: u.role, pin: '' }, fields: [{ k: 'name', label: 'Nom' }, { k: 'role', label: 'Rôle', type: 'select', options: Object.entries(ROLE) }, { k: 'pin', label: d.id ? 'Nouveau code (laisser vide pour garder)' : 'Code (4 à 8 chiffres)', type: 'password' }], extra: d.id && u.active && u.id !== S.data.me.id ? { label: 'Désactiver', fn: () => confirmBox(`Désactiver ${u.name} ?`, 'Ce compte ne pourra plus se connecter. Son historique est gardé.', 'Désactiver', async () => !!(await act('user.delete', { id: u.id }))) } : null, onOk: async (v) => !!(await act('user.save', v)) }); },
+  userEdit: (d) => { const u = d.id ? S.data.users.find((x) => x.id === d.id) : { name: '', role: [...S.data.roles].sort((p, q) => p.locked - q.locked || p.perms.length - q.perms.length)[0].id }; openForm({ title: d.id ? "Modifier l'utilisateur" : 'Nouvel utilisateur', ok: 'Enregistrer', v: { id: u.id || '', name: u.name, role: u.role, pin: '' }, fields: [{ k: 'name', label: 'Nom' }, { k: 'role', label: 'Rôle', type: 'select', options: S.data.roles.map((r) => [r.id, r.name]) }, { k: 'pin', label: d.id ? 'Nouveau code (laisser vide pour garder)' : 'Code (4 à 8 chiffres)', type: 'password' }], extra: d.id && u.active && u.id !== S.data.me.id ? { label: 'Désactiver', fn: () => confirmBox(`Désactiver ${u.name} ?`, 'Ce compte ne pourra plus se connecter. Son historique est gardé.', 'Désactiver', async () => !!(await act('user.delete', { id: u.id }))) } : null, onOk: async (v) => !!(await act('user.save', v)) }); },
   benchAdd: () => { const i = $('#newBench'); if (i && i.value.trim()) act('bench.save', { name: i.value }); },
   benchDel: (d) => act('bench.delete', { id: d.id }),
   labNew: () => H.labEdit({ id: '' }),
@@ -725,6 +752,21 @@ const H = {
     for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); try { const x = await fetch('/api/users'); if (x.ok) { location.reload(); return true; } } catch (e) {} }
     toast("Le redémarrage prend du temps. Relancez Stock Labo avec l'icône du bureau.", null, true); render(); return true;
   }, false),
+  roleEdit: (d) => {
+    const ro = d.id ? S.data.roles.find((x) => x.id === d.id) : { id: '', name: '', perms: ['sortie'], locked: 0 };
+    openForm({ title: d.id ? `Rôle : ${ro.name}` : 'Nouveau rôle', text: ro.locked ? "L'administrateur a toujours tous les droits. Vous pouvez seulement le renommer." : '', ok: 'Enregistrer', wide: true,
+      v: { id: ro.id, name: ro.name, perms: ro.locked ? Object.keys(S.data.permLabels) : [...ro.perms] }, fields: [{ k: 'name', label: 'Nom du rôle' }, { k: 'perms', label: 'Ce rôle peut :', type: 'perms', locked: !!ro.locked }],
+      extra: d.id && !ro.locked ? { label: 'Supprimer', fn: () => confirmBox(`Supprimer le rôle ${ro.name} ?`, 'Possible seulement si plus personne ne l\'a.', 'Supprimer', async () => !!(await act('role.delete', { id: ro.id }))) } : null,
+      onOk: async (v) => !!(await act('role.save', v)) });
+  },
+  selTog: (d) => { const s = S.art.sel; if (s.has(d.id)) s.delete(d.id); else s.add(d.id); render(); },
+  selAll: () => { const ids = artList().map((a) => a.id); const all = ids.every((i) => S.art.sel.has(i)); ids.forEach((i) => (all ? S.art.sel.delete(i) : S.art.sel.add(i))); render(); },
+  selNone: () => { S.art.sel.clear(); render(); },
+  bulkSup: () => { const v = $('#bulkSup').value; if (v === '-') return toast('Choisissez un fournisseur.', null, true), render(); act('article.bulk', { ids: [...S.art.sel], supplier_id: v || null }, { then: () => S.art.sel.clear() }); },
+  bulkFam: () => { const v = $('#bulkFam').value; if (v === '-') return toast('Choisissez une famille.', null, true), render(); act('article.bulk', { ids: [...S.art.sel], family_id: v || null }, { then: () => S.art.sel.clear() }); },
+  supQuick: () => { const keep = S.modal; openForm({ title: 'Nouveau fournisseur', ok: 'Ajouter', v: { name: '', phone: '', delay: 3 }, fields: [{ k: 'name', label: 'Nom' }, { k: 'phone', label: 'Téléphone' }, { k: 'delay', label: 'Délai de livraison (jours)' }],
+    onOk: async (v) => { const r = await act('supplier.save', v); if (!r) return false; keep.v.supplier_id = r.id; S.modal = keep; render(); return true; }, onCancel: keep }); },
+  invBy: (d) => { S.inv.by = d.k; S.inv.key = null; S.inv.cnt = {}; render(); },
   impRun: async () => { const m = S.modal; try { const r = await api('/api/act', { type: 'import.run', kind: m.kind, csv: m.csv }); S.data = r.data; S.modal = null; toast(r.msg); render(); } catch (e) { toast(e.message, null, true); render(); } },
 };
 async function importFile(file) {

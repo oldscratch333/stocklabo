@@ -37,6 +37,7 @@ function openDb() {
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
   db.exec(`
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS roles(id TEXT PRIMARY KEY, name TEXT NOT NULL, perms TEXT NOT NULL DEFAULT '[]', locked INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, pin TEXT NOT NULL, active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS families(id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT DEFAULT '#7a8794', active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT DEFAULT '', email TEXT DEFAULT '', address TEXT DEFAULT '', delay INTEGER DEFAULT 3, notes TEXT DEFAULT '', active INTEGER DEFAULT 1);
@@ -65,6 +66,12 @@ CREATE TABLE IF NOT EXISTS counts(id INTEGER PRIMARY KEY, at TEXT, user_id INTEG
 CREATE TABLE IF NOT EXISTS count_lines(id INTEGER PRIMARY KEY, count_id INTEGER NOT NULL, article_id INTEGER NOT NULL, expected REAL, counted REAL);
 `);
   if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) seed();
+  if (!db.prepare('SELECT 1 FROM roles LIMIT 1').get()) {
+    const ins = db.prepare('INSERT INTO roles(id,name,perms,locked) VALUES(?,?,?,?)');
+    ins.run('admin', 'Administrateur', JSON.stringify(Object.keys(PERMS)), 1);
+    ins.run('stock', 'Responsable stock', JSON.stringify(Object.keys(PERMS).filter((p) => p !== 'admin')), 0);
+    ins.run('tech', 'Technicien', JSON.stringify(['sortie']), 0);
+  }
 }
 
 function seed() {
@@ -144,17 +151,34 @@ function give(ctx, aid, q, kind, refType, refId, opts = {}) {
 const fmtQ = (n) => String(Math.round(n * 1000) / 1000).replace('.', ',');
 
 // ---------- droits ----------
-const ROLE_LEVEL = { tech: 1, stock: 2, admin: 3 };
-const NEED = {
-  'slip.create': 1, 'slip.cancel': 2, 'me.pin': 1, 'article.threshold': 2,
-  'article.save': 2, 'article.delete': 2, 'lot.retire': 2, 'lot.unretire': 2, 'lot.edit': 2,
-  'draft.set': 2, 'draft.suggest': 2, 'draft.clear': 2, 'order.send': 2, 'order.cancel': 2,
-  'delivery.receive': 2, 'count.validate': 2, 'exchange.create': 2, 'exchange.return': 2, 'exchange.delete': 2,
-  'invoice.create': 2, 'invoice.pay': 2, 'invoice.unpay': 2, 'invoice.delete': 2, 'credit.create': 2, 'credit.delete': 2,
-  'supplier.save': 2, 'supplier.delete': 2, 'lab.save': 2, 'lab.delete': 2, 'bench.save': 2, 'bench.delete': 2,
-  'family.save': 3, 'family.delete': 3, 'user.save': 3, 'user.delete': 3, 'settings.save': 3,
-  'backup.now': 2, 'backup.restore': 3, 'import.run': 3, 'year.close': 3,
+const PERMS = {
+  sortie: 'Faire des sorties et des retours', sortie_annuler: 'Annuler un bon de sortie ou de retour',
+  articles: 'Créer et modifier les articles et les lots', lots_retirer: 'Retirer des lots du stock',
+  commandes: 'Préparer et envoyer les commandes', livraisons: 'Réceptionner les livraisons', inventaire: "Faire l'inventaire",
+  echanges: 'Échanges entre labos', reglements: 'Factures, règlements et avoirs', fournisseurs: 'Fournisseurs et labos partenaires',
+  paillasses: 'Gérer les paillasses', export: 'Exporter vers Excel et sauvegarder',
+  admin: 'Administration : utilisateurs, rôles, familles, import, restauration, mises à jour',
 };
+const NEED = {
+  'slip.create': 'sortie', 'slip.cancel': 'sortie_annuler', 'me.pin': null,
+  'article.save': 'articles', 'article.delete': 'articles', 'article.threshold': 'articles', 'article.bulk': 'articles', 'lot.edit': 'articles',
+  'lot.retire': 'lots_retirer', 'lot.unretire': 'lots_retirer',
+  'draft.set': 'commandes', 'draft.suggest': 'commandes', 'draft.clear': 'commandes', 'order.send': 'commandes', 'order.cancel': 'commandes',
+  'delivery.receive': 'livraisons', 'count.validate': 'inventaire',
+  'exchange.create': 'echanges', 'exchange.return': 'echanges', 'exchange.delete': 'echanges',
+  'invoice.create': 'reglements', 'invoice.pay': 'reglements', 'invoice.unpay': 'reglements', 'invoice.delete': 'reglements', 'credit.create': 'reglements', 'credit.delete': 'reglements',
+  'supplier.save': 'fournisseurs', 'supplier.delete': 'fournisseurs', 'lab.save': 'fournisseurs', 'lab.delete': 'fournisseurs',
+  'bench.save': 'paillasses', 'bench.delete': 'paillasses', 'backup.now': 'export',
+  'family.save': 'admin', 'family.delete': 'admin', 'user.save': 'admin', 'user.delete': 'admin', 'settings.save': 'admin',
+  'role.save': 'admin', 'role.delete': 'admin', 'year.close': 'admin',
+};
+function permsOf(user) {
+  const r = one('SELECT * FROM roles WHERE id=?', user.role);
+  if (!r) return new Set();
+  const p = new Set(JSON.parse(r.perms || '[]'));
+  if (r.locked || p.has('admin')) Object.keys(PERMS).forEach((k) => p.add(k));
+  return p;
+}
 
 // ---------- actions ----------
 const A = {};
@@ -385,8 +409,8 @@ function simpleCrud(name, table, fields, usedSql, label) {
     const vals = fields.map((f) => (f === 'delay' ? Math.max(0, Math.round(num(p[f], 3))) : str(p[f], 300)));
     const rid = id(p.id);
     if (rid) run(`UPDATE ${table} SET name=?${fields.map((f) => `,${f}=?`).join('')},active=1 WHERE id=?`, n, ...vals, rid);
-    else run(`INSERT INTO ${table}(name${fields.map((f) => ',' + f).join('')}) VALUES(?${fields.map(() => ',?').join('')})`, n, ...vals);
-    return { msg: `${n} enregistré.` };
+    else return { msg: `${n} enregistré.`, id: Number(run(`INSERT INTO ${table}(name${fields.map((f) => ',' + f).join('')}) VALUES(?${fields.map(() => ',?').join('')})`, n, ...vals).lastInsertRowid) };
+    return { msg: `${n} enregistré.`, id: rid };
   };
   A[name + '.delete'] = (ctx, p) => {
     const rid = id(p.id); const r = one(`SELECT * FROM ${table} WHERE id=?`, rid); if (!r) fail('Introuvable.');
@@ -399,14 +423,47 @@ simpleCrud('lab', 'labs', ['phone'], 'SELECT 1 FROM exchanges WHERE lab_id=? LIM
 simpleCrud('bench', 'benches', [], null, '');
 simpleCrud('family', 'families', ['color'], 'SELECT 1 FROM articles WHERE family_id=? AND active=1 LIMIT 1', 'des articles y sont rangés');
 
+A['role.save'] = (ctx, p) => {
+  const n = str(p.name, 60); if (!n) fail('Donnez un nom au rôle.');
+  const perms = [...new Set((p.perms || []).filter((x) => PERMS[x]))];
+  let rid = str(p.id, 40);
+  if (rid) {
+    const r = one('SELECT * FROM roles WHERE id=?', rid); if (!r) fail('Rôle introuvable.');
+    if (r.locked) { run('UPDATE roles SET name=? WHERE id=?', n, rid); return { msg: `Rôle ${n} enregistré. Ses droits ne peuvent pas changer.` }; }
+    if (!perms.includes('admin') && all('SELECT role FROM users WHERE active=1').filter((u) => u.role !== rid && isAdminRole(u.role)).length === 0) fail("Il ne resterait plus aucun administrateur. Gardez le droit « Administration » sur ce rôle.");
+    run('UPDATE roles SET name=?, perms=? WHERE id=?', n, JSON.stringify(perms), rid);
+  } else {
+    rid = norm(n).slice(0, 30) || 'role'; let i = 2; const base = rid; while (one('SELECT 1 FROM roles WHERE id=?', rid)) rid = base + i++;
+    run('INSERT INTO roles(id,name,perms) VALUES(?,?,?)', rid, n, JSON.stringify(perms));
+  }
+  return { msg: `Rôle ${n} enregistré.`, id: rid };
+};
+A['role.delete'] = (ctx, p) => {
+  const r = one('SELECT * FROM roles WHERE id=?', str(p.id, 40)); if (!r) fail('Rôle introuvable.');
+  if (r.locked) fail('Le rôle Administrateur ne peut pas être supprimé.');
+  const c = one('SELECT COUNT(*) c FROM users WHERE role=? AND active=1', r.id).c;
+  if (c) fail(`${c} utilisateur${c > 1 ? 's ont' : ' a'} encore ce rôle. Changez-leur de rôle d'abord.`);
+  run('DELETE FROM roles WHERE id=?', r.id);
+  return { msg: `Rôle ${r.name} supprimé.` };
+};
+A['article.bulk'] = (ctx, p) => {
+  const ids = (p.ids || []).map(id).filter(Boolean); if (!ids.length) fail('Aucun article sélectionné.');
+  const sets = [], vals = [];
+  if (p.supplier_id !== undefined) { const s = id(p.supplier_id); if (s && !one('SELECT 1 FROM suppliers WHERE id=?', s)) fail('Fournisseur introuvable.'); sets.push('supplier_id=?'); vals.push(s); }
+  if (p.family_id !== undefined) { const f = id(p.family_id); if (f && !one('SELECT 1 FROM families WHERE id=?', f)) fail('Famille introuvable.'); sets.push('family_id=?'); vals.push(f); }
+  if (!sets.length) fail('Rien à changer.');
+  const st = db.prepare(`UPDATE articles SET ${sets.join(',')} WHERE id=?`);
+  for (const a of ids) st.run(...vals, a);
+  return { msg: `${ids.length} article${ids.length > 1 ? 's' : ''} modifié${ids.length > 1 ? 's' : ''}.` };
+};
 A['user.save'] = (ctx, p) => {
   const n = str(p.name, 80); if (!n) fail('Indiquez un nom.');
-  const role = ['admin', 'stock', 'tech'].includes(p.role) ? p.role : 'tech';
+  const role = str(p.role, 40); if (!one('SELECT 1 FROM roles WHERE id=?', role)) fail('Choisissez un rôle.');
   const uid = id(p.id);
   if (p.pin && !/^\d{4,8}$/.test(String(p.pin))) fail('Le code doit faire 4 à 8 chiffres.');
   if (uid) {
     const u = one('SELECT * FROM users WHERE id=?', uid); if (!u) fail('Utilisateur introuvable.');
-    if (u.role === 'admin' && role !== 'admin' && one("SELECT COUNT(*) c FROM users WHERE role='admin' AND active=1").c < 2) fail('Il faut garder au moins un administrateur.');
+    if (isAdminRole(u.role) && !isAdminRole(role) && adminCount() < 2) fail('Il faut garder au moins un administrateur.');
     run('UPDATE users SET name=?, role=?, active=1 WHERE id=?', n, role, uid);
     if (p.pin) run('UPDATE users SET pin=? WHERE id=?', hashPin(p.pin), uid);
   } else {
@@ -418,11 +475,13 @@ A['user.save'] = (ctx, p) => {
 A['user.delete'] = (ctx, p) => {
   const u = one('SELECT * FROM users WHERE id=?', id(p.id)); if (!u) fail('Utilisateur introuvable.');
   if (u.id === ctx.user.id) fail('Vous ne pouvez pas supprimer votre propre compte.');
-  if (u.role === 'admin' && one("SELECT COUNT(*) c FROM users WHERE role='admin' AND active=1").c < 2) fail('Il faut garder au moins un administrateur.');
+  if (isAdminRole(u.role) && adminCount() < 2) fail('Il faut garder au moins un administrateur.');
   run('UPDATE users SET active=0 WHERE id=?', u.id);
   for (const [t, s] of sessions) if (s.userId === u.id) sessions.delete(t);
   return { msg: `${u.name} désactivé.` };
 };
+function isAdminRole(rid) { const r = one('SELECT * FROM roles WHERE id=?', rid); return !!r && (r.locked || JSON.parse(r.perms).includes('admin')); }
+function adminCount() { return all('SELECT role FROM users WHERE active=1').filter((u) => isAdminRole(u.role)).length; }
 A['settings.save'] = (ctx, p) => {
   if (p.labName !== undefined) setSet('labName', str(p.labName, 120) || 'Laboratoire');
   if (p.bio !== undefined) setSet('bio', str(p.bio, 120));
@@ -457,21 +516,22 @@ function articleStats() {
 }
 
 function snapshot(ctx) {
-  const lvl = ROLE_LEVEL[ctx.user.role];
+  const P = permsOf(ctx.user);
   const arts = articleStats();
   const openOrders = all("SELECT * FROM orders WHERE status IN ('envoyee','partielle') OR id IN (SELECT id FROM orders ORDER BY id DESC LIMIT 60) ORDER BY id DESC");
   const ol = all(`SELECT * FROM order_lines WHERE order_id IN (${openOrders.map((o) => o.id).join(',') || 0})`);
   const slips = all('SELECT s.*, u.name user FROM slips s LEFT JOIN users u ON u.id=s.user_id ORDER BY s.id DESC LIMIT 60');
   const sl = all(`SELECT * FROM slip_lines WHERE slip_id IN (${slips.map((s) => s.id).join(',') || 0})`);
   return {
-    me: { id: ctx.user.id, name: ctx.user.name, role: ctx.user.role },
+    me: { id: ctx.user.id, name: ctx.user.name, role: ctx.user.role, perms: [...P] },
+    roles: all('SELECT * FROM roles ORDER BY locked DESC, name').map((r) => ({ ...r, perms: JSON.parse(r.perms) })), permLabels: PERMS,
     today: today(), year: year(),
     settings: { labName: getSet('labName'), bio: getSet('bio'), dueDays: getSet('dueDays', '30') },
-    families: all('SELECT * FROM families ORDER BY name'),
-    suppliers: all('SELECT * FROM suppliers ORDER BY name'),
-    benches: all('SELECT * FROM benches WHERE active=1 ORDER BY name'),
-    labs: all('SELECT * FROM labs ORDER BY name'),
-    users: lvl >= 3 ? all('SELECT id,name,role,active FROM users ORDER BY name') : [],
+    families: all('SELECT * FROM families ORDER BY name COLLATE NOCASE'),
+    suppliers: all('SELECT * FROM suppliers ORDER BY name COLLATE NOCASE'),
+    benches: all('SELECT * FROM benches WHERE active=1 ORDER BY name COLLATE NOCASE'),
+    labs: all('SELECT * FROM labs ORDER BY name COLLATE NOCASE'),
+    users: P.has('admin') ? all('SELECT id,name,role,active FROM users ORDER BY name') : [],
     articles: arts,
     drafts: all('SELECT * FROM drafts'),
     orders: openOrders.map((o) => ({ ...o, lines: ol.filter((l) => l.order_id === o.id) })),
@@ -481,7 +541,7 @@ function snapshot(ctx) {
     exchanges: all('SELECT * FROM exchanges ORDER BY returned_at IS NOT NULL, id DESC'),
     counts: all('SELECT c.*, u.name user FROM counts c LEFT JOIN users u ON u.id=c.user_id ORDER BY id DESC LIMIT 20'),
     movements: all('SELECT m.*, u.name user FROM movements m LEFT JOIN users u ON u.id=m.user_id ORDER BY m.id DESC LIMIT 40'),
-    backups: lvl >= 2 ? listBackups() : [],
+    backups: P.has('export') ? listBackups() : [],
     lastBackup: getSet('lastBackup'),
     version: VERSION, updatesOn: !!(CONFIG.updateUrl && !/VOTRE-COMPTE/.test(CONFIG.updateUrl)),
   };
@@ -535,7 +595,7 @@ const COLS = {
   sub: ['sousfamille'], stock: ['stock', 'quantite', 'qte', 'qtt'], threshold: ['seuil', 'stockmin', 'stockminimum', 'seuilalerte'],
   price: ['prixachat', 'prix', 'prixht', 'prixuht', 'pu'], vat: ['tva', 'tauxtva'], supplier: ['fournisseur', 'supplier'],
   unit: ['unite', 'natstockage', 'conditionnement'], barcode: ['codebarre', 'codebarres', 'ean', 'gtin'], expiry: ['peremption', 'dateperemption', 'expiration'],
-  lot: ['lot', 'numlot', 'nlot'], phone: ['telephone', 'tel', 'phone'], email: ['email', 'mail'], address: ['adresse'],
+  lot: ['lot', 'numlot', 'nlot'], phone: ['telephone', 'tel', 'phone'], notes: ['notes', 'remarque', 'remarques', 'observations', 'evaluation'], email: ['email', 'mail'], address: ['adresse'],
 };
 function mapCols(header) {
   const h = header.map(norm); const m = {};
@@ -559,7 +619,7 @@ function importCsv(ctx, kind, text, apply) {
     for (const r of data) {
       const n = cell(r, 'name'); if (!n) continue;
       const ex = one('SELECT id FROM suppliers WHERE lower(name)=lower(?)', n);
-      if (apply) { if (ex) run('UPDATE suppliers SET phone=COALESCE(NULLIF(?,\'\'),phone), email=COALESCE(NULLIF(?,\'\'),email), address=COALESCE(NULLIF(?,\'\'),address) WHERE id=?', cell(r, 'phone'), cell(r, 'email'), cell(r, 'address'), ex.id); else run('INSERT INTO suppliers(name,phone,email,address) VALUES(?,?,?,?)', n, cell(r, 'phone'), cell(r, 'email'), cell(r, 'address')); }
+      if (apply) { if (ex) run('UPDATE suppliers SET phone=COALESCE(NULLIF(?,\'\'),phone), email=COALESCE(NULLIF(?,\'\'),email), address=COALESCE(NULLIF(?,\'\'),address), notes=COALESCE(NULLIF(?,\'\'),notes), active=1 WHERE id=?', cell(r, 'phone'), cell(r, 'email'), cell(r, 'address'), cell(r, 'notes'), ex.id); else run('INSERT INTO suppliers(name,phone,email,address,notes) VALUES(?,?,?,?,?)', n, cell(r, 'phone'), cell(r, 'email'), cell(r, 'address'), cell(r, 'notes')); }
       ex ? updated++ : created++;
     }
     return { msg: apply ? `Fournisseurs importés : ${created} créés, ${updated} mis à jour.` : null, preview: { created, updated, columns: Object.keys(m) } };
@@ -708,7 +768,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.startsWith('/api/')) {
       const ctx = session(req); if (!ctx) return send(res, 401, { error: 'Session expirée.' });
-      const lvl = ROLE_LEVEL[ctx.user.role];
+      const P = permsOf(ctx.user);
       if (p === '/api/logout') { sessions.delete(ctx.token); return send(res, 200, { ok: true }, undefined, { 'Set-Cookie': 'sl=; Max-Age=0; Path=/' }); }
       if (p === '/api/data') return send(res, 200, snapshot(ctx));
       if (p === '/api/movements') {
@@ -720,7 +780,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, all('SELECT m.*, u.name user, l.lot, a.name article, a.unit FROM movements m LEFT JOIN users u ON u.id=m.user_id LEFT JOIN lots l ON l.id=m.lot_id JOIN articles a ON a.id=m.article_id ORDER BY m.id DESC LIMIT ?', lim));
       }
       if (p === '/api/export') {
-        if (lvl < 2) return send(res, 403, { error: 'Accès réservé.' });
+        if (!P.has('export')) return send(res, 403, { error: 'Accès réservé.' });
         const kind = url.searchParams.get('kind') || 'articles';
         return send(res, 200, exportCsv(kind), 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="stock-${kind}-${today()}.csv"` });
       }
@@ -728,26 +788,27 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       const type = p === '/api/act' ? String(b.type || '') : p.slice(5);
       if (type === 'import.preview' || type === 'import.run') {
-        if (lvl < 3) return send(res, 403, { error: "Réservé à l'administrateur." });
+        if (!P.has('admin')) return send(res, 403, { error: "Réservé à l'administrateur." });
         const apply = type === 'import.run';
         const r = apply ? tx(() => importCsv(ctx, b.kind, b.csv, true)) : (() => { db.exec('BEGIN'); try { return importCsv(ctx, b.kind, b.csv, false); } finally { db.exec('ROLLBACK'); } })();
         if (apply) maybeAutoBackup();
         return send(res, 200, { ...r, data: apply ? snapshot(ctx) : undefined });
       }
       if (type === 'update.check' || type === 'update.install') {
-        if (lvl < 3) return send(res, 403, { error: "Réservé à l'administrateur." });
+        if (!P.has('admin')) return send(res, 403, { error: "Réservé à l'administrateur." });
         if (type === 'update.check') return send(res, 200, await checkUpdate());
         const v = await installUpdate();
         send(res, 200, { ok: true, version: v, msg: `Version ${v} installée. Redémarrage…` });
         return restart();
       }
       if (type === 'backup.restore') {
-        if (lvl < 3) return send(res, 403, { error: "Réservé à l'administrateur." });
+        if (!P.has('admin')) return send(res, 403, { error: "Réservé à l'administrateur." });
         restore(String(b.file || ''));
         return send(res, 200, { ok: true, msg: 'Sauvegarde restaurée. Reconnectez-vous.', relogin: true });
       }
       const fn = A[type]; if (!fn) return send(res, 404, { error: 'Action inconnue.' });
-      if ((NEED[type] || 3) > lvl) return send(res, 403, { error: "Votre compte n'a pas le droit de faire cette action." });
+      const need = type in NEED ? NEED[type] : 'admin';
+      if (need && !P.has(need)) return send(res, 403, { error: "Votre compte n'a pas le droit de faire cette action." });
       const r = type === 'backup.now' || type === 'year.close' ? fn(ctx, b) : tx(() => fn(ctx, b));
       return send(res, 200, { ok: true, ...r, data: snapshot(ctx) });
     }
