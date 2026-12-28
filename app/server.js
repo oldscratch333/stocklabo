@@ -71,6 +71,16 @@ CREATE TABLE IF NOT EXISTS count_lines(id INTEGER PRIMARY KEY, count_id INTEGER 
     ins.run('admin', 'Administrateur', JSON.stringify(Object.keys(PERMS)), 1);
     ins.run('stock', 'Responsable stock', JSON.stringify(Object.keys(PERMS).filter((p) => p !== 'admin')), 0);
     ins.run('tech', 'Technicien', JSON.stringify(['sortie']), 0);
+    setSet('perms_v2', '1');
+  }
+  if (!getSet('perms_v2')) {
+    // 1.3.0 : nouveaux droits ; ceux qui voyaient déjà les prix (commandes, règlements) les gardent
+    for (const r of all('SELECT * FROM roles WHERE locked=0')) {
+      const p = JSON.parse(r.perms || '[]');
+      if ((p.includes('commandes') || p.includes('reglements') || p.includes('admin')) && !p.includes('voir_couts')) p.push('voir_couts');
+      run('UPDATE roles SET perms=? WHERE id=?', JSON.stringify(p), r.id);
+    }
+    setSet('perms_v2', '1');
   }
 }
 
@@ -120,6 +130,7 @@ function move(ctx, aid, lotId, q, kind, refType, refId, note = '') {
 function take(ctx, aid, q, kind, refType, refId, opts = {}) {
   const a = article(aid);
   let lots = opts.lotId ? all('SELECT * FROM lots WHERE id=? AND article_id=?', opts.lotId, aid) : fefoLots(aid, opts.includeExpired);
+  if (opts.checkExpired && lots.some((l) => !isGood(l)) && !permsOf(ctx.user).has('sortie_perime')) fail(`Ce lot de « ${a.name} » est périmé. Votre compte n'a pas le droit de sortir un lot périmé.`);
   const avail = lots.reduce((s, l) => s + l.qty, 0);
   if (avail + 1e-9 < q) fail(`Stock insuffisant pour « ${a.name} » : il reste ${fmtQ(avail)}${opts.lotId ? ' dans ce lot' : ''}.`);
   const used = []; let r = q;
@@ -152,7 +163,7 @@ const fmtQ = (n) => String(Math.round(n * 1000) / 1000).replace('.', ',');
 
 // ---------- droits ----------
 const PERMS = {
-  sortie: 'Faire des sorties et des retours', sortie_annuler: 'Annuler un bon de sortie ou de retour',
+  sortie: 'Faire des sorties et des retours', sortie_perime: 'Sortir un lot périmé', voir_couts: 'Voir les prix et les montants', sortie_annuler: 'Annuler un bon de sortie ou de retour',
   articles: 'Créer et modifier les articles et les lots', lots_retirer: 'Retirer des lots du stock',
   commandes: 'Préparer et envoyer les commandes', livraisons: 'Réceptionner les livraisons', inventaire: "Faire l'inventaire",
   echanges: 'Échanges entre labos', reglements: 'Factures, règlements et avoirs', fournisseurs: 'Fournisseurs et labos partenaires',
@@ -200,7 +211,8 @@ A['article.save'] = (ctx, p) => {
   if (dup) fail(`Le code ${code} est déjà utilisé par un autre article.`);
   const bc = str(p.barcode, 80);
   if (bc && one('SELECT 1 FROM articles WHERE barcode=? AND id<>?', bc, aid || 0)) fail('Ce code-barres est déjà sur un autre article.');
-  const v = [code, bc, name, id(p.family_id), str(p.unit, 30) || 'unité', Math.max(0, num(p.threshold, 1)), Math.max(0, num(p.price)), Math.max(0, num(p.vat, 20)), id(p.supplier_id), p.track_expiry ? 1 : 0, str(p.notes, 2000)];
+  const seePrice = permsOf(ctx.user).has('voir_couts'); const oldPrice = aid ? (one('SELECT price FROM articles WHERE id=?', aid) || { price: 0 }).price : 0;
+  const v = [code, bc, name, id(p.family_id), str(p.unit, 30) || 'unité', Math.max(0, num(p.threshold, 1)), seePrice ? Math.max(0, num(p.price)) : oldPrice, Math.max(0, num(p.vat, 20)), id(p.supplier_id), p.track_expiry ? 1 : 0, str(p.notes, 2000)];
   if (aid) { article(aid); run('UPDATE articles SET code=?,barcode=?,name=?,family_id=?,unit=?,threshold=?,price=?,vat=?,supplier_id=?,track_expiry=?,notes=?,active=1 WHERE id=?', ...v, aid); return { msg: `${name} enregistré.`, id: aid }; }
   const r = run('INSERT INTO articles(code,barcode,name,family_id,unit,threshold,price,vat,supplier_id,track_expiry,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?)', ...v);
   return { msg: `${name} créé.`, id: Number(r.lastInsertRowid) };
@@ -245,7 +257,7 @@ A['slip.create'] = (ctx, p) => {
   for (const l of lines) {
     const aid = id(l.article_id), q = qty(l.qty);
     if (kind === 'S') {
-      for (const u of take(ctx, aid, q, 'sortie', 'slip', sid, { lotId: id(l.lot_id), note: bench })) run('INSERT INTO slip_lines(slip_id,article_id,lot_id,qty) VALUES(?,?,?,?)', sid, aid, u.lot_id, u.qty);
+      for (const u of take(ctx, aid, q, 'sortie', 'slip', sid, { lotId: id(l.lot_id), note: bench, checkExpired: true })) run('INSERT INTO slip_lines(slip_id,article_id,lot_id,qty) VALUES(?,?,?,?)', sid, aid, u.lot_id, u.qty);
     } else {
       const lotId = give(ctx, aid, q, 'retour', 'slip', sid, { lotId: id(l.lot_id), note: bench });
       run('INSERT INTO slip_lines(slip_id,article_id,lot_id,qty) VALUES(?,?,?,?)', sid, aid, lotId, q);
@@ -318,7 +330,7 @@ A['delivery.receive'] = (ctx, p) => {
   const did = Number(run('INSERT INTO deliveries(order_id,supplier_id,invoice_no,at,user_id) VALUES(?,?,?,?,?)', oid, sid, str(p.invoice_no, 60), now(), ctx.user.id).lastInsertRowid);
   let total = 0;
   for (const l of lines) {
-    const a = article(id(l.article_id)), q = qty(l.qty), price = l.price === '' || l.price == null ? a.price : Math.max(0, num(l.price));
+    const a = article(id(l.article_id)), q = qty(l.qty), price = l.price === '' || l.price == null || !permsOf(ctx.user).has('voir_couts') ? a.price : Math.max(0, num(l.price));
     const lotId = give(ctx, a.id, q, 'livraison', 'delivery', did, { lot: l.lot, expiry: l.expiry, note: o ? 'Commande ' + o.no : 'Livraison' });
     run('INSERT INTO delivery_lines(delivery_id,article_id,lot_id,qty,price) VALUES(?,?,?,?,?)', did, a.id, lotId, q, price);
     total += q * price * (1 + a.vat / 100);
@@ -335,7 +347,7 @@ A['delivery.receive'] = (ctx, p) => {
     status = left ? 'partielle' : 'recue'; run('UPDATE orders SET status=? WHERE id=?', status, o.id);
   }
   if (str(p.invoice_no)) {
-    const amt = p.invoice_amount !== '' && p.invoice_amount != null ? Math.max(0, num(p.invoice_amount)) : Math.round(total * 100) / 100;
+    const amt = p.invoice_amount !== '' && p.invoice_amount != null && permsOf(ctx.user).has('voir_couts') ? Math.max(0, num(p.invoice_amount)) : Math.round(total * 100) / 100;
     run('INSERT INTO invoices(supplier_id,no,amount,at,due,delivery_id) VALUES(?,?,?,?,?,?)', sid, str(p.invoice_no, 60), amt, today(), str(p.due, 10) || addDays(today(), num(getSet('dueDays', '30'), 30)), did);
   }
   return { msg: status === 'partielle' ? 'Livraison enregistrée. Le reste est toujours attendu.' : 'Livraison enregistrée, stock mis à jour.' };
@@ -558,6 +570,7 @@ function snapshot(ctx) {
   const ol = all(`SELECT * FROM order_lines WHERE order_id IN (${openOrders.map((o) => o.id).join(',') || 0})`);
   const slips = all('SELECT s.*, u.name user FROM slips s LEFT JOIN users u ON u.id=s.user_id ORDER BY s.id DESC LIMIT 60');
   const sl = all(`SELECT * FROM slip_lines WHERE slip_id IN (${slips.map((s) => s.id).join(',') || 0})`);
+  const C = P.has('voir_couts');
   return {
     me: { id: ctx.user.id, name: ctx.user.name, role: ctx.user.role, perms: [...P] },
     roles: all('SELECT * FROM roles ORDER BY locked DESC, name').map((r) => ({ ...r, perms: JSON.parse(r.perms) })), permLabels: PERMS,
@@ -568,12 +581,12 @@ function snapshot(ctx) {
     benches: all('SELECT * FROM benches WHERE active=1 ORDER BY name COLLATE NOCASE'),
     labs: all('SELECT * FROM labs ORDER BY name COLLATE NOCASE'),
     users: P.has('admin') ? all('SELECT id,name,role,active FROM users ORDER BY name') : [],
-    articles: arts,
+    articles: C ? arts : arts.map((a) => ({ ...a, price: null })),
     drafts: all('SELECT * FROM drafts'),
-    orders: openOrders.map((o) => ({ ...o, lines: ol.filter((l) => l.order_id === o.id) })),
+    orders: openOrders.map((o) => ({ ...o, lines: ol.filter((l) => l.order_id === o.id).map((l) => (C ? l : { ...l, price: null })) })),
     slips: slips.map((s) => ({ ...s, lines: sl.filter((l) => l.slip_id === s.id) })),
-    invoices: all('SELECT * FROM invoices ORDER BY paid_at IS NOT NULL, due, id DESC'),
-    credits: all('SELECT * FROM credits ORDER BY id DESC'),
+    invoices: !C ? [] : all('SELECT * FROM invoices ORDER BY paid_at IS NOT NULL, due, id DESC'),
+    credits: !C ? [] : all('SELECT * FROM credits ORDER BY id DESC'),
     exchanges: all('SELECT * FROM exchanges ORDER BY returned_at IS NOT NULL, id DESC'),
     counts: all('SELECT c.*, u.name user FROM counts c LEFT JOIN users u ON u.id=c.user_id ORDER BY id DESC LIMIT 20'),
     movements: all('SELECT m.*, u.name user FROM movements m LEFT JOIN users u ON u.id=m.user_id ORDER BY m.id DESC LIMIT 40'),
@@ -818,6 +831,7 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/export') {
         if (!P.has('export')) return send(res, 403, { error: 'Accès réservé.' });
         const kind = url.searchParams.get('kind') || 'articles';
+        if (['articles', 'orders', 'invoices'].includes(kind) && !P.has('voir_couts')) return send(res, 403, { error: 'Cet export contient des prix : réservé aux comptes qui voient les coûts.' });
         return send(res, 200, exportCsv(kind), 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="stock-${kind}-${today()}.csv"` });
       }
       if (req.method !== 'POST') return send(res, 404, { error: 'Introuvable.' });
