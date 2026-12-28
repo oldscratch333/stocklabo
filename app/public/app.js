@@ -12,6 +12,7 @@ const S = {
   ech: { dir: 'P', lab: '', art: '', q: '1', lot: '', exp: '', aq: '' },
   reg: { filter: 'due', inv: { sup: '', no: '', amount: '', due: '' }, cr: { sup: '', reason: '', amount: '' } },
   hist: { rows: null, q: '', kind: '' },
+  val: { by: 'fam', q: '', ttc: false },
   det: null, detMv: null,
 };
 
@@ -38,7 +39,7 @@ const $$ = () => can('voir_couts');
 const roleName = (id) => ((S.data.roles || []).find((r) => r.id === id) || {}).name || id;
 const KIND = { sortie: 'Sortie', retour: 'Retour', livraison: 'Livraison', correction: 'Correction', retrait: 'Retrait', echange: 'Échange', annulation: 'Annulation' };
 const STATUS = { envoyee: ['Envoyée', 'blue'], partielle: ['Partielle', 'amb'], recue: ['Reçue', 'grn'], annulee: ['Annulée', ''], cloturee: ['Clôturée', ''] };
-const ICO = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', art: 'M9 3h6M10 3v15a2 2 0 004 0V3M10 11h4', sor: 'M4 14v6h16v-6M12 15V4M8 8l4-4 4 4', liv: 'M4 14v6h16v-6M12 4v11M8 11l4 4 4-4', cmd: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', per: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', inv: 'M9 4h6v3H9zM7 5H5v16h14V5h-2M9 13l2 2 4-4', ech: 'M4 8h15l-4-4M20 16H5l4 4', reg: 'M3 6h18v12H3zM3 10h18M7 15h3', fou: 'M3 20V9l6 4V9l6 4V4h6v16z', his: 'M12 7v5l3 2M3 12a9 9 0 109-9 9 9 0 00-7 3.3M3 4v4h4', set: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4', x: 'M6 6l12 12M18 6L6 18', out: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10' };
+const ICO = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', art: 'M9 3h6M10 3v15a2 2 0 004 0V3M10 11h4', sor: 'M4 14v6h16v-6M12 15V4M8 8l4-4 4 4', liv: 'M4 14v6h16v-6M12 4v11M8 11l4 4 4-4', cmd: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', per: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', inv: 'M9 4h6v3H9zM7 5H5v16h14V5h-2M9 13l2 2 4-4', ech: 'M4 8h15l-4-4M20 16H5l4 4', reg: 'M3 6h18v12H3zM3 10h18M7 15h3', fou: 'M3 20V9l6 4V9l6 4V4h6v16z', val: 'M4 20V10M10 20V4M16 20v-7M2 20h20', his: 'M12 7v5l3 2M3 12a9 9 0 109-9 9 9 0 00-7 3.3M3 4v4h4', set: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4', x: 'M6 6l12 12M18 6L6 18', out: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10' };
 const ic = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[k]}"></path></svg>`;
 const X = (a, label = 'Fermer') => `<button class="x" data-a="${a}" aria-label="${label}">${ic('x')}</button>`;
 
@@ -153,7 +154,7 @@ async function load() { S.data = await api('/api/data'); render(); }
 // ---------- navigation ----------
 const NAV = [
   ['', [['home', "Aujourd'hui", '']]],
-  ['Stock', [['art', 'Articles', ''], ['per', 'Péremptions', ''], ['inv', 'Inventaire', 'inventaire']]],
+  ['Stock', [['art', 'Articles', ''], ['per', 'Péremptions', ''], ['inv', 'Inventaire', 'inventaire'], ['val', 'Estimation du stock', 'voir_couts']]],
   ['Mouvements', [['sor', 'Sorties et retours', 'sortie'], ['cmd', 'Commandes', 'commandes'], ['liv', 'Livraisons', 'livraisons'], ['ech', 'Échanges', 'echanges'], ['his', 'Historique', '']]],
   ['Gestion', [['reg', 'Règlements', 'reglements+voir_couts'], ['fou', 'Fournisseurs', 'fournisseurs'], ['set', 'Réglages', '']]],
 ];
@@ -215,7 +216,7 @@ function artList() {
   const F = S.art;
   const sorts = { nom: (x, y) => x.name.localeCompare(y.name, 'fr'), stock: (x, y) => x.stock - y.stock, couv: (x, y) => (x.stock > 0) - (y.stock > 0) || x.cv - y.cv || x.name.localeCompare(y.name, 'fr'), sup: (x, y) => (x.supN || '~').localeCompare(y.supN || '~', 'fr') || x.name.localeCompare(y.name, 'fr') };
   const base = F.archived ? D.arts.filter((a) => !a.active) : D.active;
-  return base.filter((a) => (!F.fam || a.family_id === +F.fam) && (!F.sup || (F.sup === '0' ? !a.supplier_id : a.supplier_id === +F.sup)) && (F.st === 'low' ? a.lo : F.st === 'out' ? a.stock <= 0 : F.st === 'ok' ? !a.lo : F.st === 'exp' ? a.expired > 0 : true)).sort((x, y) => sorts[F.sort](x, y) * F.dir);
+  return base.filter((a) => (!F.fam || a.family_id === +F.fam) && (!F.sup || (F.sup === '0' ? !a.supplier_id : a.supplier_id === +F.sup)) && (F.st === 'low' ? a.lo : F.st === 'out' ? a.stock <= 0 : F.st === 'ok' ? !a.lo : F.st === 'exp' ? a.expired > 0 : F.st === 'noprice' ? !(a.price > 0) : true)).sort((x, y) => sorts[F.sort](x, y) * F.dir);
 }
 function vArt() {
   const F = S.art;
@@ -224,7 +225,7 @@ function vArt() {
   const CA = can('articles'), sel = F.sel; for (const i of [...sel]) if (!D.byId.has(i)) sel.delete(i);
   const allSel = list.length && list.every((a) => sel.has(a.id));
   const ar = (k) => (F.sort === k ? (F.dir > 0 ? ' ↑' : ' ↓') : '');
-  const chips = [['', 'Tous'], ['low', 'Sous le seuil'], ['out', 'En rupture'], ['ok', 'Stock suffisant'], ['exp', 'Avec périmés']];
+  const chips = [['', 'Tous'], ['low', 'Sous le seuil'], ['out', 'En rupture'], ['ok', 'Stock suffisant'], ['exp', 'Avec périmés'], ...($$() ? [['noprice', 'Sans prix']] : [])];
   const shown = list.slice(0, 400);
   return `<div class="hd"><div><h1>Articles</h1><p class="mut">${N(list.length)} sur ${N(base.length)}${F.sort === 'couv' ? ', les plus urgents en premier' : ''}</p></div>
     <div class="row">${can('export+voir_couts') ? '<a class="btn" href="/api/export?kind=articles">Exporter (Excel)</a>' : ''}${can('articles') ? '<button class="btn p" data-a="newArt">Nouvel article</button>' : ''}</div></div>
@@ -544,6 +545,37 @@ function vFou() {
     <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px"><button class="btn s" data-a="cmdSup" data-id="${s.id}" data-go="1">Commander</button><button class="btn s" data-a="supEdit" data-id="${s.id}">Modifier</button></div></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p class="b">Aucun fournisseur</p><p class="mut">Ajoutez-les ici, ou importez-les depuis ForLab dans Réglages.</p></div>'}`;
 }
 
+// ---------- Estimation du stock ----------
+function vVal() {
+  const V = S.val, T = V.ttc;
+  const v = (a, q) => q * (a.price || 0) * (T ? 1 + (a.vat || 0) / 100 : 1);
+  const rows = D.active.map((a) => ({ a, good: v(a, a.stock), exp: v(a, a.expired) })).filter((x) => x.a.stock + x.a.expired > 0);
+  const total = rows.reduce((t, x) => t + x.good, 0), expT = rows.reduce((t, x) => t + x.exp, 0);
+  const noPrice = rows.filter((x) => !(x.a.price > 0));
+  const soon = D.lots.filter((l) => days(l.expiry) >= 0 && days(l.expiry) <= 90).reduce((t, l) => t + v(l.a, l.qty), 0);
+  const key = V.by === 'sup' ? (x) => x.a.supplier_id || 0 : (x) => x.a.family_id || 0;
+  const name = V.by === 'sup' ? (k) => (k ? (D.sup.get(k) || {}).name : 'Sans fournisseur') : (k) => (k ? (D.fam.get(k) || {}).name : 'Sans famille');
+  const color = V.by === 'sup' ? () => '#5b6bd6' : (k) => (k ? (D.fam.get(k) || {}).color : '#9aa5b1');
+  const g = new Map(); for (const x of rows) { const k = key(x); const o = g.get(k) || { k, v: 0, n: 0 }; o.v += x.good; o.n++; g.set(k, o); }
+  const groups = [...g.values()].sort((p, q) => q.v - p.v); const gmax = Math.max(1, ...groups.map((x) => x.v));
+  const list = rows.filter((x) => match(x.a, V.q)).sort((p, q) => q.good - p.good);
+  const pct = (x) => (total ? Math.round(x / total * 1000) / 10 : 0);
+  return `<div class="hd"><div><h1>${DH(total)} en stock</h1><p class="mut">Valeur d'achat ${T ? 'TTC' : 'HT'} des lots non périmés, au ${FD(S.data.today)}. Calculée avec le dernier prix d'achat de chaque article.</p></div>
+    <div class="row"><button class="chip ${T ? '' : 'on'}" data-a="valTtc" data-v="">HT</button><button class="chip ${T ? 'on' : ''}" data-a="valTtc" data-v="1">TTC</button><button class="btn" data-a="printVal">Imprimer</button>${can('export') ? '<a class="btn" href="/api/export?kind=articles">Exporter (Excel)</a>' : ''}</div></div>
+  <div class="f2">
+    <div class="paper col" style="gap:4px!important"><span class="sm mut">Articles en stock</span><b style="font-size:26px">${N(rows.filter((x) => x.a.stock > 0).length)}</b></div>
+    <div class="paper col" style="gap:4px!important"><span class="sm mut">Périme dans les 3 mois</span><b style="font-size:26px" class="${soon ? 'warn' : ''}">${DH(soon)}</b></div>
+    <div class="paper col" style="gap:4px!important"><span class="sm mut">Déjà périmé, encore en stock</span><b style="font-size:26px" class="${expT ? 'bad' : ''}">${DH(expT)}</b></div>
+  </div>
+  ${noPrice.length ? `<div class="note row"><span><b>${plural(noPrice.length, 'article en stock n\'a', 'articles en stock n\'ont')} pas de prix</b> : ${noPrice.length > 1 ? 'ils comptent' : 'il compte'} pour 0 DH, donc l'estimation est trop basse.</span><button class="lnk" data-a="valNoPrice">Voir ces articles</button></div>` : ''}
+  <section class="col"><div class="hd"><h2>Répartition</h2><div class="row"><button class="chip ${V.by === 'fam' ? 'on' : ''}" data-a="valBy" data-k="fam">Par famille</button><button class="chip ${V.by === 'sup' ? 'on' : ''}" data-a="valBy" data-k="sup">Par fournisseur</button></div></div>
+    ${groups.length ? `<div class="col" style="gap:8px">${groups.map((x) => `<div style="display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr) 150px;gap:14px;align-items:center"><span class="row" style="flex-wrap:nowrap;gap:8px"><span class="dot" style="background:${color(x.k)}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(name(x.k))}</span></span><span style="background:#eef2f7;border-radius:5px;height:22px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(0.5, x.v / gmax * 100)}%;background:${color(x.k)}"></i></span><span class="r"><b>${DH(x.v)}</b> <span class="sm mut">${N(pct(x.v))} %</span></span></div>`).join('')}</div>` : '<div class="empty"><p class="b">Rien en stock</p><p class="mut">Faites un inventaire pour saisir le stock réel.</p></div>'}
+  </section>
+  <section class="col"><div class="hd"><h2>Par article</h2><input class="in" id="valq" style="max-width:340px" placeholder="Chercher un article" value="${esc(V.q)}" data-b="val.q" data-r autocomplete="off"></div>
+    ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:40%">Article</th><th class="r">En stock</th><th class="r hs">Prix U. ${T ? 'TTC' : 'HT'}</th><th class="r">Valeur</th><th class="r hs">Part</th></tr></thead><tbody>${list.slice(0, 300).map((x) => `<tr><td><button class="art" data-a="openArt" data-id="${x.a.id}"><span class="dot" style="background:${x.a.c}"></span><span><span class="n">${esc(x.a.name)}</span><span class="sm mut">${esc(x.a.code)}${x.a.expired ? `, <span class="bad">${N(x.a.expired)} périmé${x.a.expired > 1 ? 's' : ''} (${DH(x.exp)})</span>` : ''}</span></span></button></td><td class="r">${U(x.a.stock, x.a.unit)}</td><td class="r hs">${x.a.price > 0 ? DH(v(x.a, 1)) : '<span class="warn">Sans prix</span>'}</td><td class="r b">${DH(x.good)}</td><td class="r hs sm mut">${N(pct(x.good))} %</td></tr>`).join('')}</tbody></table></div>${list.length > 300 ? `<p class="mut">${N(list.length - 300)} articles de plus : utilisez la recherche.</p>` : ''}` : '<div class="empty"><p class="b">Aucun article</p></div>'}
+  </section>`;
+}
+
 // ---------- Historique ----------
 async function loadHistory() { S.hist.rows = null; try { S.hist.rows = await api('/api/history?limit=1500'); } catch (e) { S.hist.rows = []; } if (S.view === 'his') render(); }
 function vHis() {
@@ -658,7 +690,7 @@ function renderNow() {
   if (!S.data) { app.innerHTML = loginView(); }
   else {
     derive();
-    const V = { home: vHome, art: vArt, sor: vSor, cmd: vCmd, liv: vLiv, per: vPer, inv: vInv, ech: vEch, reg: vReg, fou: vFou, his: vHis, set: vSet }[S.view] || vHome;
+    const V = { val: vVal, home: vHome, art: vArt, sor: vSor, cmd: vCmd, liv: vLiv, per: vPer, inv: vInv, ech: vEch, reg: vReg, fou: vFou, his: vHis, set: vSet }[S.view] || vHome;
     app.innerHTML = shell(V()) + (S.det && !S.modal ? detView() : '') + modalView() +
       (S.toast ? `<div class="toast ${S.toast.err ? 'err' : ''}" role="status"><span>${esc(S.toast.msg)}</span>${S.toast.undo ? '<button data-a="undo">Annuler</button>' : ''}<button class="x" aria-label="Fermer le message" data-a="noToast">${ic('x')}</button></div>` : '');
   }
@@ -773,6 +805,11 @@ const H = {
   },
   perM: (d) => { S.per.month = d.m && S.per.month !== d.m ? d.m : null; render(); },
   invFam: (d) => { S.inv.key = d.id; S.inv.q = ''; render(); },
+  valTtc: (d) => { S.val.ttc = !!d.v; render(); },
+  valBy: (d) => { S.val.by = d.k; render(); },
+  valNoPrice: () => { Object.assign(S.art, { st: 'noprice', fam: '', sup: '' }); go('art'); },
+  printVal: () => { const T = S.val.ttc; const v = (a, q) => q * (a.price || 0) * (T ? 1 + (a.vat || 0) / 100 : 1); const rows = D.active.filter((a) => a.stock > 0).map((a) => ({ a, val: v(a, a.stock) })).sort((p, q) => q.val - p.val); const tot = rows.reduce((t, x) => t + x.val, 0);
+    doPrint(printHead('Estimation du stock', `Au ${FD(S.data.today)}<br>Valeur ${T ? 'TTC' : 'HT'} : <b>${DH(tot)}</b>`) + `<table><thead><tr><th>Code</th><th>Désignation</th><th class="r">Quantité</th><th class="r">Prix U. ${T ? 'TTC' : 'HT'}</th><th class="r">Valeur</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${esc(x.a.code)}</td><td>${esc(x.a.name)}</td><td class="r">${U(x.a.stock, x.a.unit)}</td><td class="r">${x.a.price > 0 ? DH(v(x.a, 1)) : 'sans prix'}</td><td class="r">${DH(x.val)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="4" class="r"><b>Total</b></td><td class="r"><b>${DH(tot)}</b></td></tr></tfoot></table>`); },
   invScan: () => { S.inv.scan = !S.inv.scan; S.inv.q = ''; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); },
   scanUndo: () => { const I = S.inv, x = I.log.pop(); if (!x) return; I.cnt[x.id] = String(Math.max(0, num(I.cnt[x.id]) - x.n)); if (x.key && I.lots[x.id] && I.lots[x.id][x.key]) { I.lots[x.id][x.key].qty -= x.n; if (I.lots[x.id][x.key].qty <= 0) delete I.lots[x.id][x.key]; } if (!I.log.some((y) => y.id === x.id)) { delete I.cnt[x.id]; delete I.lots[x.id]; I.order = I.order.filter((i) => i !== x.id); } const a = art(x.id); I.last = { ok: true, title: a.name, sub: `Bip annulé (−${N(x.n)})`, total: U(num(I.cnt[x.id] || 0), a.unit) }; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 0); },
   scanReset: () => confirmBox('Tout recommencer ?', 'Les quantités scannées depuis le début seront effacées. Rien n\'a encore été enregistré.', 'Effacer', () => { Object.assign(S.inv, { cnt: {}, lots: {}, order: [], log: [], last: null }); return true; }),
