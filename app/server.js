@@ -161,7 +161,7 @@ const PERMS = {
 };
 const NEED = {
   'slip.create': 'sortie', 'slip.cancel': 'sortie_annuler', 'me.pin': null,
-  'article.save': 'articles', 'article.delete': 'articles', 'article.threshold': 'articles', 'article.bulk': 'articles', 'lot.edit': 'articles',
+  'article.save': 'articles', 'article.delete': 'articles', 'article.threshold': 'articles', 'article.bulk': 'articles', 'article.barcode': 'inventaire', 'lot.edit': 'articles',
   'lot.retire': 'lots_retirer', 'lot.unretire': 'lots_retirer',
   'draft.set': 'commandes', 'draft.suggest': 'commandes', 'draft.clear': 'commandes', 'order.send': 'commandes', 'order.cancel': 'commandes',
   'delivery.receive': 'livraisons', 'count.validate': 'inventaire',
@@ -351,7 +351,36 @@ A['count.validate'] = (ctx, p) => {
     const expected = fefoLots(a.id, true).reduce((s, x) => s + x.qty, 0);
     run('INSERT INTO count_lines(count_id,article_id,expected,counted) VALUES(?,?,?,?)', cid, a.id, expected, counted);
     const d = Math.round((counted - expected) * 1000) / 1000;
-    if (d > 0) { give(ctx, a.id, d, 'correction', 'count', cid, { note: 'Inventaire' }); diffs++; }
+    const scanned = (Array.isArray(l.lots) ? l.lots : []).map((x) => ({ lot: str(x.lot, 60), expiry: /^\d{4}-\d{2}-\d{2}$/.test(str(x.expiry)) ? str(x.expiry) : null, qty: Math.max(0, num(x.qty)) })).filter((x) => x.lot && x.qty > 0);
+    const scannedTotal = scanned.reduce((t, x) => t + x.qty, 0);
+    if (scanned.length && Math.abs(scannedTotal - counted) < 1e-9) {
+      // toutes les boîtes ont été bipées avec leur lot : le stock prend exactement ces lots
+      let changed = false;
+      const want = new Map(scanned.map((x) => [x.lot + '|' + (x.expiry || ''), x]));
+      for (const lt of all('SELECT * FROM lots WHERE article_id=? AND qty>0', a.id)) {
+        const k = lt.lot + '|' + (lt.expiry || ''); const w = want.get(k); const target = w ? w.qty : 0;
+        if (w) want.delete(k);
+        const delta = Math.round((target - lt.qty) * 1000) / 1000;
+        if (delta > 0) give(ctx, a.id, delta, 'correction', 'count', cid, { lotId: lt.id, note: 'Inventaire (scan)' });
+        if (delta < 0) take(ctx, a.id, -delta, 'correction', 'count', cid, { lotId: lt.id, note: 'Inventaire (scan)' });
+        if (delta) changed = true;
+      }
+      for (const w of want.values()) { give(ctx, a.id, w.qty, 'correction', 'count', cid, { lot: w.lot, expiry: w.expiry, note: 'Inventaire (scan)' }); changed = true; }
+      if (changed) diffs++;
+      continue;
+    }
+    if (d > 0) {
+      // une partie seulement a été bipée avec son lot : le surplus va d'abord dans ces lots
+      let left = d;
+      for (const sl of scanned) {
+        if (left <= 1e-9) break;
+        const have = (one('SELECT qty FROM lots WHERE article_id=? AND lot=? AND IFNULL(expiry,\'\')=IFNULL(?,\'\')', a.id, sl.lot, sl.expiry) || { qty: 0 }).qty;
+        const add = Math.min(left, Math.max(0, sl.qty - have));
+        if (add > 0) { give(ctx, a.id, add, 'correction', 'count', cid, { lot: sl.lot, expiry: sl.expiry, note: 'Inventaire (scan)' }); left -= add; }
+      }
+      if (left > 1e-9) give(ctx, a.id, left, 'correction', 'count', cid, { note: 'Inventaire' });
+      diffs++;
+    }
     if (d < 0) { take(ctx, a.id, -d, 'correction', 'count', cid, { includeExpired: true, note: 'Inventaire' }); diffs++; }
   }
   run('UPDATE counts SET diffs=? WHERE id=?', diffs, cid);
@@ -445,6 +474,13 @@ A['role.delete'] = (ctx, p) => {
   if (c) fail(`${c} utilisateur${c > 1 ? 's ont' : ' a'} encore ce rôle. Changez-leur de rôle d'abord.`);
   run('DELETE FROM roles WHERE id=?', r.id);
   return { msg: `Rôle ${r.name} supprimé.` };
+};
+A['article.barcode'] = (ctx, p) => {
+  const a = article(id(p.id)); const bc = str(p.barcode, 80); if (!bc) fail('Code-barres vide.');
+  const other = one('SELECT name FROM articles WHERE barcode=? AND id<>?', bc, a.id);
+  if (other) fail(`Ce code-barres est déjà sur « ${other.name} ».`);
+  run('UPDATE articles SET barcode=? WHERE id=?', bc, a.id);
+  return { msg: `Code-barres associé à ${a.name}.` };
 };
 A['article.bulk'] = (ctx, p) => {
   const ids = (p.ids || []).map(id).filter(Boolean); if (!ids.length) fail('Aucun article sélectionné.');

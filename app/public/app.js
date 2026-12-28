@@ -8,7 +8,7 @@ const S = {
   cmd: { sup: null, pq: '', note: '' },
   rec: null, recErr: '', recScan: '',
   per: { month: null },
-  inv: { by: 'fam', key: null, cnt: {}, q: '' },
+  inv: { by: 'fam', key: null, cnt: {}, q: '', scan: false, mult: '1', lots: {}, order: [], log: [], last: null },
   ech: { dir: 'P', lab: '', art: '', q: '1', lot: '', exp: '', aq: '' },
   reg: { filter: 'due', inv: { sup: '', no: '', amount: '', due: '' }, cr: { sup: '', reason: '', amount: '' } },
   hist: { rows: null, q: '', kind: '' },
@@ -437,6 +437,38 @@ function vPer() {
 }
 
 // ---------- Inventaire ----------
+function scanPanel() {
+  const L = S.inv.last;
+  return `<div class="paper col" style="max-width:760px"><div class="row" style="align-items:flex-end">
+    <label class="fld" style="flex:1;min-width:260px">Scanner<input class="in" id="invscan" style="height:54px;font-size:18px" placeholder="Bipez une boîte" autocomplete="off" autofocus></label>
+    <label class="fld" style="width:130px">Quantité par bip<input class="in" id="invmult" inputmode="numeric" value="${esc(S.inv.mult)}" data-b="inv.mult"></label></div>
+    ${L ? `<div class="row" style="padding:12px 14px;border-radius:10px;background:${L.ok ? '#e3f4ea' : '#fbe3ea'}"><div class="g" style="flex:1"><b style="font-size:18px">${esc(L.title)}</b><div class="sm">${esc(L.sub)}</div></div>${L.ok ? `<span style="font-size:26px" class="b">${esc(L.total)}</span>` : ''}</div>` : ''}
+    <div class="row sm mut"><span>${plural(S.inv.log.length, 'bip', 'bips')} pour ${plural(S.inv.order.length, 'article', 'articles')}</span>${S.inv.log.length ? '<button class="lnk" data-a="scanUndo">Annuler le dernier bip</button><button class="lnk" data-a="scanReset" style="color:#b00f4b">Tout recommencer</button>' : ''}</div></div>`;
+}
+let actx;
+function beep(ok) { try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = ok ? 1250 : 220; o.type = ok ? 'sine' : 'square'; g.gain.value = 0.08; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + (ok ? 0.08 : 0.35)); } catch (e) {} }
+function countScan(a, g, n) {
+  const I = S.inv;
+  I.cnt[a.id] = String(Math.round((num(I.cnt[a.id]) + n) * 1000) / 1000);
+  let key = null;
+  if (g && g.lot) { key = g.lot + '|' + (g.expiry || ''); I.lots[a.id] = I.lots[a.id] || {}; const l = I.lots[a.id][key] = I.lots[a.id][key] || { lot: g.lot, expiry: g.expiry || '', qty: 0 }; l.qty += n; }
+  I.order = [a.id, ...I.order.filter((x) => x !== a.id)];
+  I.log.push({ id: a.id, n, key });
+  I.last = { ok: true, title: a.name, sub: `+${N(n)}${g && g.lot ? `, lot ${g.lot}` : ''}${g && g.expiry ? `, péremption ${FD(g.expiry)}` : ''}`, total: U(num(I.cnt[a.id]), a.unit) };
+  beep(true);
+}
+function invScanCode(raw) {
+  const code = String(raw).trim(); if (!code) return;
+  const n = num(S.inv.mult) > 0 ? num(S.inv.mult) : 1;
+  const f = findByScan(code);
+  if (f) { countScan(f.a, f.g, n); render(); return; }
+  beep(false);
+  const g = gs1(code);
+  S.inv.last = { ok: false, title: 'Code-barres inconnu', sub: code };
+  if (!can('inventaire')) { render(); return; }
+  S.modal = { type: 'link', code, gtin: g && g.gtin ? g.gtin : code, g, n, q: '' }; render();
+  setTimeout(() => $('#linkq') && $('#linkq').focus(), 30);
+}
 function invGroups() {
   if (S.inv.by === 'sup') {
     const g = S.data.suppliers.filter((s) => s.active || D.active.some((a) => a.supplier_id === s.id)).map((s) => ({ id: s.id, name: s.name, color: '#5b6bd6' }));
@@ -448,7 +480,8 @@ function invGroups() {
   return g;
 }
 function invGroupsShown() { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; return invGroups().filter((g) => g.id === S.inv.key || D.active.some((a) => (a[k] || 0) === g.id)); }
-function invList() { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; const q = S.inv.q.trim(); const f = q ? findByScan(q) : null; return (q ? (f ? [f.a] : D.active.filter((a) => match(a, q))) : D.active.filter((a) => (a[k] || 0) === S.inv.key)).sort((x, y) => x.name.localeCompare(y.name, 'fr')); }
+function invList() {
+  if (S.inv.scan) return S.inv.order.map((i) => D.byId.get(i)).filter(Boolean); const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; const q = S.inv.q.trim(); const f = q ? findByScan(q) : null; return (q ? (f ? [f.a] : D.active.filter((a) => match(a, q))) : D.active.filter((a) => (a[k] || 0) === S.inv.key)).sort((x, y) => x.name.localeCompare(y.name, 'fr')); }
 function vInv() {
   let groups = invGroupsShown();
   if (S.inv.key === null || !groups.some((g) => g.id === S.inv.key)) { const k = S.inv.by === 'sup' ? 'supplier_id' : 'family_id'; const g = groups.find((x) => D.active.some((a) => (a[k] || 0) === x.id)) || groups[0]; S.inv.key = g ? g.id : 0; groups = invGroupsShown(); }
@@ -457,11 +490,12 @@ function vInv() {
   return `<div class="hd"><div><h1>Inventaire</h1><p class="mut">Comptez un groupe à la fois. Seuls les articles comptés seront corrigés. Le théorique inclut les boîtes périmées encore en stock.</p></div>
     <div class="row"><button class="btn" data-a="printInv">Imprimer la feuille de comptage</button><button class="btn p" data-a="invOk" ${ck.length ? '' : 'disabled'}>${ck.length ? 'Valider ' + plural(ck.length, 'comptage', 'comptages') : 'Valider les comptages'}</button></div></div>
   <div class="row"><span class="sm mut">Grouper par</span><button class="chip ${S.inv.by === 'fam' ? 'on' : ''}" data-a="invBy" data-k="fam">Famille</button><button class="chip ${S.inv.by === 'sup' ? 'on' : ''}" data-a="invBy" data-k="sup">Fournisseur</button></div>
-  <div class="row"><input class="in" type="search" id="invq" style="max-width:460px" placeholder="Chercher un article dans tout le stock (nom, code, lot ou scan)" value="${esc(S.inv.q)}" data-b="inv.q" data-r autocomplete="off">${S.inv.q ? `<span class="sm mut">${plural(list.length, 'résultat', 'résultats')}, tous groupes confondus</span><button class="lnk" data-a="invClear">Effacer</button>` : ''}</div>
-  <div class="row" style="${S.inv.q ? 'opacity:.45' : ''}">${groups.map((f) => `<button class="chip ${S.inv.key === f.id && !S.inv.q ? 'on' : ''}" data-a="invFam" data-id="${f.id}">${S.inv.by === 'fam' ? `<span class="dot" style="background:${f.color}"></span>` : ''}${esc(f.name)} <span class="sm" style="opacity:.75">${D.active.filter((a) => (a[S.inv.by === 'sup' ? 'supplier_id' : 'family_id'] || 0) === f.id).length}</span></button>`).join('') || '<span class="mut">Aucun groupe.</span>'}</div>
-  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:46%">Article</th><th>Théorique</th><th>Compté</th><th>Écart</th></tr></thead><tbody>${list.map((a) => { const th = a.stock + a.expired; const c = S.inv.cnt[a.id]; const has = c !== undefined && c !== ''; const e = has ? Math.round((num(c) - th) * 1000) / 1000 : 0; return `<tr><td><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${esc(S.inv.by === 'sup' ? a.famN : (a.supN || 'sans fournisseur'))}</span></td><td>${U(th, a.unit)}${a.expired ? `<br><span class="sm bad">dont ${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</td>
+  <div class="row"><button class="chip ${S.inv.scan ? 'on' : ''}" data-a="invScan">${ic('liv')} Compter en scannant</button>${S.inv.scan ? '<span class="sm mut">Chaque bip ajoute la quantité choisie à l\'article scanné.</span>' : ''}</div>
+  ${S.inv.scan ? scanPanel() : `<div class="row"><input class="in" type="search" id="invq" style="max-width:460px" placeholder="Chercher un article dans tout le stock (nom, code, lot ou scan)" value="${esc(S.inv.q)}" data-b="inv.q" data-r autocomplete="off">${S.inv.q ? `<span class="sm mut">${plural(list.length, 'résultat', 'résultats')}, tous groupes confondus</span><button class="lnk" data-a="invClear">Effacer</button>` : ''}</div>
+  <div class="row" style="${S.inv.q ? 'opacity:.45' : ''}">${groups.map((f) => `<button class="chip ${S.inv.key === f.id && !S.inv.q ? 'on' : ''}" data-a="invFam" data-id="${f.id}">${S.inv.by === 'fam' ? `<span class="dot" style="background:${f.color}"></span>` : ''}${esc(f.name)} <span class="sm" style="opacity:.75">${D.active.filter((a) => (a[S.inv.by === 'sup' ? 'supplier_id' : 'family_id'] || 0) === f.id).length}</span></button>`).join('') || '<span class="mut">Aucun groupe.</span>'}</div>`}
+  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:46%">Article</th><th>Théorique</th><th>Compté</th><th>Écart</th></tr></thead><tbody>${list.map((a) => { const th = a.stock + a.expired; const c = S.inv.cnt[a.id]; const has = c !== undefined && c !== ''; const e = has ? Math.round((num(c) - th) * 1000) / 1000 : 0; return `<tr><td><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${esc(S.inv.by === 'sup' ? a.famN : (a.supN || 'sans fournisseur'))}</span>${S.inv.lots[a.id] ? `<br><span class="sm">${Object.values(S.inv.lots[a.id]).map((l) => `lot ${esc(l.lot)}${l.expiry ? ' (' + FD(l.expiry) + ')' : ''} × ${N(l.qty)}`).join(', ')}</span>` : ''}</td><td>${U(th, a.unit)}${a.expired ? `<br><span class="sm bad">dont ${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</td>
     <td><input class="in s" style="max-width:110px" inputmode="decimal" aria-label="Compté, ${esc(a.name)}" id="ic-${a.id}" value="${esc(c ?? '')}" data-b="inv.cnt.${a.id}" data-r2></td><td class="${e ? 'warn' : 'mut'}">${!has ? '' : e === 0 ? 'Juste' : (e > 0 ? '+' : '−') + N(Math.abs(e))}</td></tr>`; }).join('')}</tbody></table></div>`
-    : (S.inv.q ? '<div class="empty"><p class="b">Aucun article trouvé</p><p class="mut">Vérifiez le code, ou essayez un mot plus court.</p></div>' : '<div class="empty"><p class="b">Aucun article dans ce groupe</p></div>')}
+    : (S.inv.scan ? '<div class="empty"><p class="b">Rien de scanné pour le moment</p><p class="mut">Cliquez dans la case de scan et bipez les boîtes une par une.</p></div>' : S.inv.q ? '<div class="empty"><p class="b">Aucun article trouvé</p><p class="mut">Vérifiez le code, ou essayez un mot plus court.</p></div>' : '<div class="empty"><p class="b">Aucun article dans ce groupe</p></div>')}
   ${S.data.counts.length ? `<section class="col"><h2>Inventaires passés</h2><div>${S.data.counts.slice(0, 8).map((c) => `<div class="li"><div class="g"><b>${esc(c.family_id ? (D.fam.get(c.family_id) || {}).name : 'Divers')}</b><div class="sm mut">${FDT(c.at)}, ${esc(c.user || '')}</div></div><span>${plural(c.lines, 'article compté', 'articles comptés')}, ${plural(c.diffs, 'écart', 'écarts')}</span></div>`).join('')}</div></section>` : ''}`;
 }
 
@@ -559,6 +593,15 @@ function modalView() {
       ${m.err ? `<p class="bad" role="alert">${esc(m.err)}</p>` : ''}
       <div class="row" style="justify-content:flex-end">${m.extra ? `<button type="button" class="btn d" data-a="modalExtra" style="margin-right:auto">${esc(m.extra.label)}</button>` : ''}${m.noCancel ? '' : '<button type="button" class="btn" data-a="close">Annuler</button>'}<button class="btn ${m.danger ? 'dp' : 'p'}">${esc(m.ok || 'Valider')}</button></div></form>`, m.wide);
   }
+  if (m.type === 'link') {
+    const res = m.q ? D.active.filter((a) => match(a, m.q)).slice(0, 8) : [];
+    return dlg(`<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2>Code-barres inconnu</h2>${X('close')}</div>
+      <p>Ce code n'est encore sur aucun article : <b>${esc(m.gtin)}</b>${m.g && m.g.lot ? `<br><span class="sm mut">Lot ${esc(m.g.lot)}${m.g.expiry ? ', péremption ' + FD(m.g.expiry) : ''}</span>` : ''}</p>
+      <p class="sm">Choisissez l'article de cette boîte. Le code-barres sera enregistré dessus, et les prochains bips seront reconnus tout seuls.</p>
+      <input class="in" id="linkq" placeholder="Chercher l'article (nom ou code)" value="${esc(m.q)}" data-b="modal.q" data-r autocomplete="off">
+      <div class="pick" style="max-height:300px">${res.map((a) => `<button data-a="linkPick" data-id="${a.id}">${tube(a)}<span style="flex:1"><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}${a.barcode ? ', a déjà le code ' + esc(a.barcode) : ''}</span></span></button>`).join('') || `<div class="empty sm">${m.q ? 'Aucun article trouvé.' : 'Tapez quelques lettres.'}</div>`}</div>
+      <div class="row" style="justify-content:flex-end"><button class="btn" data-a="close">Ignorer ce bip</button></div>`, true);
+  }
   if (m.type === 'import') {
     const p = m.preview;
     return dlg(`<div class="row" style="justify-content:space-between"><h2>Aperçu de l'import</h2>${X('close')}</div>
@@ -646,6 +689,8 @@ document.addEventListener('keydown', (e) => {
   if (el.id === 'pq') { e.preventDefault(); const f = findByScan(el.value); const list = D.active.filter((a) => match(a, S.cmd.pq)); const a = f ? f.a : list.length === 1 ? list[0] : null; if (a) H.toOrder({ id: a.id }); return; }
   if (el.id === 'recScan') { e.preventDefault(); recScan(el.value); return; }
   if (el.id === 'recAdd') { e.preventDefault(); const f = findByScan(el.value); const list = D.active.filter((a) => match(a, S.rec.aq)); const a = f ? f.a : list.length === 1 ? list[0] : null; if (a) H.recAdd({ id: a.id }); return; }
+  if (el.id === 'invscan') { e.preventDefault(); const v = el.value; el.value = ''; invScanCode(v); setTimeout(() => $('#invscan') && $('#invscan').focus(), 0); return; }
+  if (el.id === 'linkq') { e.preventDefault(); return; }
   if (el.id === 'invq') { e.preventDefault(); const l = invList(); if (l.length) { const i = document.getElementById('ic-' + l[0].id); if (i) { i.focus(); i.select(); } } else toast('Aucun article trouvé.', null, true), render(); return; }
   if (el.id && el.id.startsWith('ic-') && S.inv.q) { e.preventDefault(); S.inv.q = ''; render(); const q = $('#invq'); if (q) q.focus(); return; }
   if (el.id === 'newBench') { e.preventDefault(); H.benchAdd(); }
@@ -724,8 +769,12 @@ const H = {
   },
   perM: (d) => { S.per.month = d.m && S.per.month !== d.m ? d.m : null; render(); },
   invFam: (d) => { S.inv.key = d.id; S.inv.q = ''; render(); },
+  invScan: () => { S.inv.scan = !S.inv.scan; S.inv.q = ''; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); },
+  scanUndo: () => { const I = S.inv, x = I.log.pop(); if (!x) return; I.cnt[x.id] = String(Math.max(0, num(I.cnt[x.id]) - x.n)); if (x.key && I.lots[x.id] && I.lots[x.id][x.key]) { I.lots[x.id][x.key].qty -= x.n; if (I.lots[x.id][x.key].qty <= 0) delete I.lots[x.id][x.key]; } if (!I.log.some((y) => y.id === x.id)) { delete I.cnt[x.id]; delete I.lots[x.id]; I.order = I.order.filter((i) => i !== x.id); } const a = art(x.id); I.last = { ok: true, title: a.name, sub: `Bip annulé (−${N(x.n)})`, total: U(num(I.cnt[x.id] || 0), a.unit) }; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 0); },
+  scanReset: () => confirmBox('Tout recommencer ?', 'Les quantités scannées depuis le début seront effacées. Rien n\'a encore été enregistré.', 'Effacer', () => { Object.assign(S.inv, { cnt: {}, lots: {}, order: [], log: [], last: null }); return true; }),
+  linkPick: async (d) => { const m = S.modal; const r = await act('article.barcode', { id: d.id, barcode: m.gtin }); if (!r) return; S.modal = null; countScan(art(d.id), m.g, m.n); render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); },
   invClear: () => { S.inv.q = ''; render(); setTimeout(() => $('#invq') && $('#invq').focus(), 0); },
-  invOk: () => { const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== ''); confirmBox('Valider l\'inventaire ?', `${plural(ck.length, 'article compté', 'articles comptés')}. Le stock de chaque article compté sera remplacé par la quantité comptée.`, 'Valider', async () => !!(await act('count.validate', { family_id: S.inv.by === 'fam' ? S.inv.key || null : null, lines: ck.map((k) => ({ article_id: +k, counted: S.inv.cnt[k] })) }, { then: () => { S.inv.cnt = {}; } })), false); },
+  invOk: () => { const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== ''); confirmBox('Valider l\'inventaire ?', `${plural(ck.length, 'article compté', 'articles comptés')}. Le stock de chaque article compté sera remplacé par la quantité comptée.`, 'Valider', async () => !!(await act('count.validate', { family_id: S.inv.by === 'fam' ? S.inv.key || null : null, lines: ck.map((k) => ({ article_id: +k, counted: S.inv.cnt[k], lots: S.inv.lots[k] ? Object.values(S.inv.lots[k]) : [] })) }, { then: () => { Object.assign(S.inv, { cnt: {}, lots: {}, order: [], log: [], last: null }); } })), false); },
   printInv: () => { const list = invList(); const g = invGroups().find((x) => x.id === S.inv.key); doPrint(printHead('Feuille de comptage', `${esc(g ? g.name : '')}<br>Date : ${FD(S.data.today)}`) + `<table><thead><tr><th>Code</th><th>Désignation</th><th>Unité</th><th class="r">Théorique</th><th style="width:22%">Compté</th></tr></thead><tbody>${list.map((a) => `<tr><td>${esc(a.code)}</td><td>${esc(a.name)}</td><td>${esc(a.unit)}</td><td class="r">${N(a.stock + a.expired)}</td><td></td></tr>`).join('')}</tbody></table><div class="sig"><span>Compté par</span><span>Vérifié par</span></div>`); },
   exDir: (d) => { S.ech.dir = d.d; render(); },
   exArt: (d) => { S.ech.art = d.id ? String(d.id) : ''; S.ech.aq = ''; render(); },
@@ -776,7 +825,7 @@ const H = {
   bulkFam: () => { const v = $('#bulkFam').value; if (v === '-') return toast('Choisissez une famille.', null, true), render(); act('article.bulk', { ids: [...S.art.sel], family_id: v || null }, { then: () => S.art.sel.clear() }); },
   supQuick: () => { const keep = S.modal; openForm({ title: 'Nouveau fournisseur', ok: 'Ajouter', v: { name: '', phone: '', delay: 3 }, fields: [{ k: 'name', label: 'Nom' }, { k: 'phone', label: 'Téléphone' }, { k: 'delay', label: 'Délai de livraison (jours)' }],
     onOk: async (v) => { const r = await act('supplier.save', v); if (!r) return false; keep.v.supplier_id = r.id; S.modal = keep; render(); return true; }, onCancel: keep }); },
-  invBy: (d) => { S.inv.by = d.k; S.inv.key = null; S.inv.cnt = {}; render(); },
+  invBy: (d) => { S.inv.by = d.k; S.inv.key = null; render(); },
   impRun: async () => { const m = S.modal; try { const r = await api('/api/act', { type: 'import.run', kind: m.kind, csv: m.csv }); S.data = r.data; S.modal = null; toast(r.msg); render(); } catch (e) { toast(e.message, null, true); render(); } },
 };
 async function importFile(file) {
