@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS count_lines(id INTEGER PRIMARY KEY, count_id INTEGER 
 `);
   const addCol = (t, c, def) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
   addCol('labs', 'email', "TEXT DEFAULT ''"); addCol('labs', 'address', "TEXT DEFAULT ''"); addCol('labs', 'notes', "TEXT DEFAULT ''");
-  addCol('exchanges', 'grp', 'TEXT'); addCol('exchanges', 'year', 'INTEGER'); addCol('exchanges', 'seq', 'INTEGER');
+  addCol('exchanges', 'grp', 'TEXT');
+  db.exec("UPDATE movements SET ref_type='exchange_annule' WHERE ref_type='exchange' AND (ref_id NOT IN (SELECT id FROM exchanges) OR at < (SELECT at FROM exchanges WHERE id=ref_id))"); addCol('exchanges', 'year', 'INTEGER'); addCol('exchanges', 'seq', 'INTEGER');
   if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) seed();
   if (!db.prepare('SELECT 1 FROM roles LIMIT 1').get()) {
     const ins = db.prepare('INSERT INTO roles(id,name,perms,locked) VALUES(?,?,?,?)');
@@ -184,7 +185,7 @@ const NEED = {
   'supplier.save': 'fournisseurs', 'supplier.delete': 'fournisseurs', 'lab.save': 'echanges', 'lab.delete': 'echanges',
   'bench.save': 'paillasses', 'bench.delete': 'paillasses', 'backup.now': 'export',
   'family.save': 'admin', 'family.delete': 'admin', 'user.save': 'admin', 'user.delete': 'admin', 'settings.save': 'admin',
-  'role.save': 'admin', 'role.delete': 'admin', 'year.close': 'admin',
+  'role.save': 'admin', 'role.delete': 'admin', 'year.close': 'admin', 'history.purge': 'admin',
 };
 function permsOf(user) {
   const r = one('SELECT * FROM roles WHERE id=?', user.role);
@@ -447,10 +448,12 @@ A['exchange.return'] = (ctx, p) => {
 A['exchange.delete'] = (ctx, p) => {
   const e = one('SELECT * FROM exchanges WHERE id=?', id(p.id)); if (!e) fail('Échange introuvable.');
   if (e.returned_at) fail('Un échange soldé ne peut plus être supprimé.');
-  for (const m of all("SELECT * FROM movements WHERE ref_type='exchange' AND ref_id=?", e.id)) {
+  for (const m of all("SELECT * FROM movements WHERE ref_type='exchange' AND ref_id=? AND kind='echange' AND at>=?", e.id, e.at)) {
     if (m.qty < 0) give(ctx, m.article_id, -m.qty, 'annulation', 'exchange', e.id, { lotId: m.lot_id, note: 'Échange annulé' });
     else take(ctx, m.article_id, m.qty, 'annulation', 'exchange', e.id, { lotId: m.lot_id, includeExpired: true, note: 'Échange annulé' });
   }
+  // détache ses mouvements : un futur échange qui reprendrait ce numéro ne doit pas les récupérer
+  run("UPDATE movements SET ref_type='exchange_annule' WHERE ref_type='exchange' AND ref_id=?", e.id);
   run('DELETE FROM exchanges WHERE id=?', e.id);
   return { msg: 'Échange annulé, stock rétabli.' };
 };
@@ -559,6 +562,18 @@ A['user.delete'] = (ctx, p) => {
 };
 function isAdminRole(rid) { const r = one('SELECT * FROM roles WHERE id=?', rid); return !!r && (r.locked || JSON.parse(r.perms).includes('admin')); }
 function adminCount() { return all('SELECT role FROM users WHERE active=1').filter((u) => isAdminRole(u.role)).length; }
+A['history.purge'] = (ctx, p) => {
+  const me = one('SELECT * FROM users WHERE id=?', ctx.user.id);
+  if (!checkPin(String(p.pin || ''), me.pin)) fail('Code incorrect.');
+  const before = p.mode === 'before' ? str(p.before, 10) : null;
+  if (p.mode === 'before' && !/^\d{4}-\d{2}-\d{2}$/.test(before || '')) fail('Choisissez une date.');
+  // on garde les mouvements des échanges encore en cours : ils servent à les annuler correctement
+  const keep = "NOT (ref_type='exchange' AND ref_id IN (SELECT id FROM exchanges WHERE returned_at IS NULL))";
+  const r = before ? run(`DELETE FROM movements WHERE at < ? AND ${keep}`, before) : run(`DELETE FROM movements WHERE ${keep}`);
+  const n = Number(r.changes);
+  setSet('historyPurged', JSON.stringify({ at: now(), by: ctx.user.name, before, n }));
+  return { msg: n ? `${n} mouvement${n > 1 ? 's' : ''} effacé${n > 1 ? 's' : ''}. Le stock ne change pas, et une sauvegarde a été faite juste avant.` : 'Aucun mouvement à effacer.' };
+};
 A['settings.save'] = (ctx, p) => {
   if (p.labName !== undefined) setSet('labName', str(p.labName, 120) || 'Laboratoire');
   if (p.bio !== undefined) setSet('bio', str(p.bio, 120));
@@ -617,19 +632,21 @@ function snapshot(ctx) {
     invoices: !C ? [] : all('SELECT * FROM invoices ORDER BY paid_at IS NOT NULL, due, id DESC'),
     credits: !C ? [] : all('SELECT * FROM credits ORDER BY id DESC'),
     exchanges: (() => { const ex = all('SELECT e.*, u.name user FROM exchanges e LEFT JOIN users u ON u.id=e.user_id ORDER BY e.returned_at IS NOT NULL, e.id DESC LIMIT 500');
-      const mv = ex.length ? all(`SELECT m.ref_id, m.qty, l.lot, l.expiry FROM movements m LEFT JOIN lots l ON l.id=m.lot_id WHERE m.ref_type='exchange' AND m.kind='echange' AND m.ref_id IN (${ex.map((e) => e.id).join(',')})`) : [];
+      const mv = ex.length ? all(`SELECT m.ref_id, m.qty, l.lot, l.expiry FROM movements m JOIN exchanges x ON x.id=m.ref_id AND m.at>=x.at LEFT JOIN lots l ON l.id=m.lot_id WHERE m.ref_type='exchange' AND m.kind='echange' AND m.ref_id IN (${ex.map((e) => e.id).join(',')})`) : [];
       return ex.map((e) => ({ ...e, lots: mv.filter((m) => m.ref_id === e.id && (e.dir === 'P' ? m.qty < 0 : m.qty > 0)).map((m) => ({ lot: m.lot, expiry: m.expiry, qty: Math.abs(m.qty) })) })); })(),
     counts: all('SELECT c.*, u.name user FROM counts c LEFT JOIN users u ON u.id=c.user_id ORDER BY id DESC LIMIT 20'),
     movements: all('SELECT m.*, u.name user FROM movements m LEFT JOIN users u ON u.id=m.user_id ORDER BY m.id DESC LIMIT 40'),
     backups: P.has('export') ? listBackups() : [],
     lastBackup: getSet('lastBackup'),
+    historyPurged: (() => { try { return JSON.parse(getSet('historyPurged') || 'null'); } catch (e) { return null; } })(),
     version: VERSION, updatesOn: !!(CONFIG.updateUrl && !/VOTRE-COMPTE/.test(CONFIG.updateUrl)),
   };
 }
 
 // ---------- sauvegardes ----------
 function backup(label = 'auto') {
-  const name = `labo-${today()}-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}-${label.replace(/[^\w-]/g, '')}.db`;
+  const base = `labo-${today()}-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}-${label.replace(/[^\w-]/g, '')}`;
+  let name = base + '.db', i = 2; while (fs.existsSync(path.join(BACKUPS, name))) name = `${base}-${i++}.db`;
   db.exec(`VACUUM INTO '${path.join(BACKUPS, name).replace(/'/g, "''")}'`);
   setSet('lastBackup', now());
   const autos = fs.readdirSync(BACKUPS).filter((f) => /-auto\.db$/.test(f)).sort();
@@ -890,6 +907,7 @@ const server = http.createServer(async (req, res) => {
       const fn = A[type]; if (!fn) return send(res, 404, { error: 'Action inconnue.' });
       const need = type in NEED ? NEED[type] : 'admin';
       if (need && !P.has(need)) return send(res, 403, { error: "Votre compte n'a pas le droit de faire cette action." });
+      if (type === 'history.purge' && P.has('admin')) { const me = one('SELECT pin FROM users WHERE id=?', ctx.user.id); if (checkPin(String(b.pin || ''), me.pin)) backup('avant-effacement-historique'); }
       const r = type === 'backup.now' || type === 'year.close' ? fn(ctx, b) : tx(() => fn(ctx, b));
       return send(res, 200, { ok: true, ...r, data: snapshot(ctx) });
     }
