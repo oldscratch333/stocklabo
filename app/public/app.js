@@ -3,7 +3,8 @@
 const S = {
   data: null, view: 'home', modal: null, toast: null, print: null, menuOpen: false,
   q: '', login: { users: [], uid: null, pin: '', err: '' },
-  art: { st: '', fam: '', sup: '', sort: 'couv', dir: 1, archived: false, sel: new Set() },
+  lotq: '', lotRes: [], lot: null,
+  art: { tab: 'art', st: '', fam: '', sup: '', sort: 'couv', dir: 1, archived: false, sel: new Set() },
   sor: { mode: 'S', bench: '', lab: '', lines: [], bq: '', note: '' },
   cmd: { sup: null, pq: '', note: '' },
   rec: null, recErr: '', recScan: '',
@@ -37,7 +38,7 @@ const PSHORT = { sortie: 'sorties', sortie_annuler: 'annuler un bon', sortie_per
 const can = (p) => !!S.data && (!p || p.split('+').every((x) => S.data.me.perms.includes(x)));
 const $$ = () => can('voir_couts');
 const roleName = (id) => ((S.data.roles || []).find((r) => r.id === id) || {}).name || id;
-const KIND = { sortie: 'Sortie', retour: 'Retour', livraison: 'Livraison', correction: 'Correction', retrait: 'Retrait', echange: 'Échange', annulation: 'Annulation' };
+const KIND = { sortie: 'Sortie', retour: 'Retour', livraison: 'Livraison', correction: 'Correction', retrait: 'Retrait', echange: 'Échange', annulation: 'Annulation', blocage: 'Blocage' };
 const STATUS = { envoyee: ['Envoyée', 'blue'], partielle: ['Partielle', 'amb'], recue: ['Reçue', 'grn'], annulee: ['Annulée', ''], cloturee: ['Clôturée', ''] };
 const ICO = { home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', art: 'M9 3h6M10 3v15a2 2 0 004 0V3M10 11h4', sor: 'M4 14v6h16v-6M12 15V4M8 8l4-4 4 4', liv: 'M4 14v6h16v-6M12 4v11M8 11l4 4 4-4', cmd: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', per: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', inv: 'M9 4h6v3H9zM7 5H5v16h14V5h-2M9 13l2 2 4-4', ech: 'M4 8h15l-4-4M20 16H5l4 4', reg: 'M3 6h18v12H3zM3 10h18M7 15h3', fou: 'M3 20V9l6 4V9l6 4V4h6v16z', val: 'M4 20V10M10 20V4M16 20v-7M2 20h20', his: 'M12 7v5l3 2M3 12a9 9 0 109-9 9 9 0 00-7 3.3M3 4v4h4', set: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4', x: 'M6 6l12 12M18 6L6 18', out: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10' };
 const ic = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[k]}"></path></svg>`;
@@ -73,7 +74,7 @@ function derive() {
     const f = fam.get(a.family_id) || { name: 'Sans famille', color: '#9aa5b1' };
     const cv = a.conso > 0 ? Math.floor(a.stock / a.conso * 30) : Infinity;
     const lo = a.active && a.stock <= a.threshold;
-    const good = a.lots.filter((l) => !l.expiry || days(l.expiry) >= 0);
+    const good = a.lots.filter((l) => !l.blocked && (!l.expiry || days(l.expiry) >= 0));
     const next = good.find((l) => l.expiry);
     return {
       ...a, f, c: f.color, famN: f.name, supN: (sup.get(a.supplier_id) || {}).name || '', cv, lo,
@@ -92,6 +93,7 @@ function derive() {
   D.soon = D.lots.filter((l) => days(l.expiry) <= 45);
   D.pending = d.orders.filter((o) => o.status === 'envoyee' || o.status === 'partielle');
 }
+const sq = (q) => (q === 0 ? '' : (q > 0 ? '+' : '−') + N(Math.abs(q)));
 const art = (id) => D.byId.get(id) || { name: 'Article supprimé', unit: '', c: '#999', lots: [], stock: 0 };
 const tube = (a, cls = '') => `<span class="tube ${cls}"><span class="cap" style="background:${a.c}"></span><span class="gl"><i style="height:${a.lvl}%;background:${a.c}"></i><u></u></span></span>`;
 const match = (a, q) => { const k = norm(q).trim(); if (!k) return true; return norm(a.name).includes(k) || norm(a.code).includes(k) || (a.barcode && a.barcode.includes(q.trim())) || a.lots.some((l) => norm(l.lot).includes(k)); };
@@ -167,6 +169,7 @@ function go(v, extra) {
 function shell(inner) {
   const badge = { art: D.todo.length, per: D.soon.length, liv: D.pending.length };
   const qRes = S.q ? D.active.filter((a) => match(a, S.q)).slice(0, 8) : [];
+  const qLots = []; if (S.q.trim().length >= 2) { const k = norm(S.q.trim()); for (const a of D.active) for (const l of a.lots) if (norm(l.lot).includes(k)) qLots.push({ l, a }); }
   return `<div class="app">
   <nav class="side" aria-label="Navigation">
     <div class="brand">${esc(S.data.settings.labName)}<span>Gestion du stock</span></div>
@@ -177,7 +180,7 @@ function shell(inner) {
     <header class="top">
       <div class="find">
         <input class="in" type="search" id="q" aria-label="Chercher un article" placeholder="Chercher un article, un code, un lot, ou scanner" value="${esc(S.q)}" data-b="q" data-r autocomplete="off">
-        ${S.q ? `<div class="drop">${qRes.map((a, i) => `<button class="${i === 0 ? 'hi' : ''}" data-a="openArt" data-id="${a.id}">${tube(a)}<span><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${U(a.stock, a.unit)} en stock</span></span></button>`).join('') || '<div class="empty"><p class="b">Aucun article trouvé</p><p class="mut">Vérifiez le code, ou essayez un mot plus court.</p></div>'}</div>` : ''}
+        ${S.q ? `<div class="drop">${qLots.slice(0, 4).map(({ l, a }) => `<button data-a="openLot" data-id="${l.id}"><span class="tag ${l.blocked ? 'red' : 'blue'}">Lot</span><span><b>${esc(l.lot)}</b><br><span class="sm mut">${esc(a.name)}, ${U(l.qty, a.unit)}${l.expiry ? ', ' + FD(l.expiry) : ''}</span></span></button>`).join('')}${qRes.map((a, i) => `<button class="${i === 0 ? 'hi' : ''}" data-a="openArt" data-id="${a.id}">${tube(a)}<span><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${U(a.stock, a.unit)} en stock</span></span></button>`).join('') || '<div class="empty"><p class="b">Aucun article trouvé</p><p class="mut">Vérifiez le code, ou essayez un mot plus court.</p></div>'}</div>` : ''}
       </div>
       <div style="flex:1" class="hs"></div>
       ${can('livraisons') ? '<button class="btn" data-a="nav" data-v="liv">Réceptionner</button>' : ''}
@@ -204,7 +207,7 @@ function vHome() {
     <h2 style="margin-top:12px">Derniers mouvements</h2><div>${mv.map(mvRow).join('') || '<p class="mut">Aucun mouvement pour le moment.</p>'}</div></section>
   </div>`;
 }
-function mvRow(m) { return `<div class="li"><div class="g">${esc(art(m.article_id).name)}<div class="sm mut">${KIND[m.kind] || m.kind}${m.note ? ', ' + esc(m.note) : ''} · ${FDT(m.at)}${m.user ? ', ' + esc(m.user) : ''}</div></div><span class="b ${m.qty > 0 ? 'ok' : ''}">${m.qty > 0 ? '+' : '−'}${N(Math.abs(m.qty))}</span></div>`; }
+function mvRow(m) { return `<div class="li"><div class="g">${esc(art(m.article_id).name)}<div class="sm mut">${KIND[m.kind] || m.kind}${m.note ? ', ' + esc(m.note) : ''} · ${FDT(m.at)}${m.user ? ', ' + esc(m.user) : ''}</div></div><span class="b ${m.qty > 0 ? 'ok' : ''}">${sq(m.qty)}</span></div>`; }
 function lotRow(l) {
   const bad = days(l.expiry) < 0;
   return `<div class="li"><span class="dot" style="background:${l.a.c}"></span><div class="g"><div class="b">${esc(l.a.name)}</div><div class="sm mut">Lot ${esc(l.lot)}, ${U(l.qty, l.a.unit)}</div></div><span class="${eCls(l.expiry)}">${when(l.expiry)}</span>
@@ -218,6 +221,35 @@ function artList() {
   const base = F.archived ? D.arts.filter((a) => !a.active) : D.active;
   return base.filter((a) => (!F.fam || a.family_id === +F.fam) && (!F.sup || (F.sup === '0' ? !a.supplier_id : a.supplier_id === +F.sup)) && (F.st === 'low' ? a.lo : F.st === 'out' ? a.stock <= 0 : F.st === 'ok' ? !a.lo : F.st === 'exp' ? a.expired > 0 : F.st === 'noprice' ? !(a.price > 0) : true)).sort((x, y) => sorts[F.sort](x, y) * F.dir);
 }
+function artTabs() { const t = S.art.tab === 'lot'; return `<div class="row"><button class="chip ${t ? '' : 'on'}" data-a="artTab" data-k="art">Articles</button><button class="chip ${t ? 'on' : ''}" data-a="artTab" data-k="lot">Lots</button></div>`; }
+function vLots() {
+  const q = S.lotq.trim();
+  const inStock = []; for (const a of D.active) for (const l of a.lots) inStock.push({ ...l, a });
+  const rows = q ? (S.lotRes || []).map((l) => ({ ...l, a: art(l.article_id) })) : inStock.sort((x, y) => (!!y.blocked - !!x.blocked) || ((x.expiry || '9999') < (y.expiry || '9999') ? -1 : 1));
+  const nb = inStock.filter((l) => l.blocked).length;
+  return `${artTabs()}<div class="hd"><div><h1>Lots</h1><p class="mut">${q ? 'Recherche dans tous les lots, même ceux déjà épuisés.' : `${plural(inStock.length, 'lot en stock', 'lots en stock')}${nb ? `, dont <b class="bad">${nb} bloqué${nb > 1 ? 's' : ''}</b>` : ''}.`}</p></div></div>
+  <input class="in" id="lotq" style="max-width:520px" placeholder="N° de lot (ou scannez la boîte)" value="${esc(S.lotq)}" data-b="lotq" data-r autocomplete="off">
+  ${q && S.lotRes === null ? '<p class="mut">Recherche…</p>' : rows.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:22%">Lot</th><th style="width:36%">Article</th><th>Reste</th><th>Péremption</th><th class="r"></th></tr></thead><tbody>${rows.slice(0, 400).map((l) => `<tr><td><button class="art" data-a="openLot" data-id="${l.id}"><span class="n">${esc(l.lot)}</span></button>${l.blocked ? '<span class="tag red">Bloqué</span>' : ''}</td><td>${esc(l.a.name)}<br><span class="sm mut">${esc(l.a.code || '')}</span></td><td>${l.qty > 0 ? U(l.qty, l.a.unit) : '<span class="mut">Épuisé</span>'}</td><td><span class="${l.qty > 0 ? eCls(l.expiry) : 'mut'}">${l.expiry ? FD(l.expiry) : '—'}</span></td><td class="r"><button class="btn s" data-a="openLot" data-id="${l.id}">Voir le lot</button></td></tr>`).join('')}</tbody></table></div>`
+  : `<div class="empty"><p class="b">${q ? 'Aucun lot trouvé' : 'Aucun lot en stock'}</p>${q ? '<p class="mut">Vérifiez le numéro, ou tapez seulement une partie.</p>' : ''}</div>`}`;
+}
+let lotT;
+function searchLots() { clearTimeout(lotT); const q = S.lotq.trim(); if (!q) { S.lotRes = []; return; } S.lotRes = null; lotT = setTimeout(async () => { try { const r = await api('/api/lot?q=' + encodeURIComponent(q)); if (S.lotq.trim() === q) { S.lotRes = r; render(); } } catch (e) {} }, 250); }
+async function openLot(id) { S.det = null; S.modal = null; S.q = ''; S.lot = { id, d: null }; render(); try { const r = await api('/api/lot?id=' + id); if (S.lot && S.lot.id === id) { S.lot.d = r[0] || false; render(); } } catch (e) { S.lot = null; render(); } }
+function lotView() {
+  const L = S.lot, l = L.d;
+  if (!l) return `<button class="scr" data-a="close" aria-label="Fermer"></button><aside class="dr" role="dialog" aria-modal="true"><div class="row" style="justify-content:space-between"><h2>Lot</h2>${X('close')}</div><p class="mut">${l === false ? 'Lot introuvable.' : 'Chargement…'}</p></aside>`;
+  const a = art(l.article_id); const bad = l.expiry && days(l.expiry) < 0;
+  const recv = l.received.reduce((t, x) => t + x.qty, 0);
+  return `<button class="scr" data-a="close" aria-label="Fermer"></button><aside class="dr" role="dialog" aria-modal="true" aria-label="Fiche du lot">
+  <div class="row" style="justify-content:space-between;flex-wrap:nowrap;align-items:flex-start"><div><p class="sm mut">Lot</p><h2 style="font-size:26px">${esc(l.lot)}</h2><button class="lnk" style="padding:0" data-a="openArt" data-id="${a.id}">${esc(a.name)}</button></div>${X('close')}</div>
+  ${l.blocked ? `<div class="note" style="background:#fbe3ea;border-color:#e6a5bc"><b class="bad">Lot bloqué</b> depuis le ${FDT(l.blocked_at)}<div class="sm">${esc(l.blocked)}</div><div class="sm mut">Il ne peut pas sortir du stock tant qu'il est bloqué.</div></div>` : ''}
+  <div class="f2"><div><span class="sm mut">Reste en stock</span><div class="b" style="font-size:24px">${U(l.qty, a.unit)}</div></div><div><span class="sm mut">Péremption</span><div class="b ${eCls(l.expiry)}" style="font-size:24px">${l.expiry ? FD(l.expiry) : '—'}</div></div></div>
+  <p class="sm mut">${recv ? `Reçu ${U(recv, a.unit)}, ` : ''}sorti ou prêté ${U(l.used, a.unit)}.</p>
+  <div class="row">${can('lots_retirer') ? (l.blocked ? `<button class="btn p" data-a="lotUnblock" data-id="${l.id}">Débloquer</button>` : `<button class="btn d" data-a="lotBlock" data-id="${l.id}">Bloquer ce lot</button>`) : ''}${!l.blocked && l.qty > 0 && can('sortie') && (!bad || can('sortie_perime')) ? `<button class="btn" data-a="toSlip" data-id="${a.id}" data-lot="${l.id}">Sortir</button>` : ''}${can('articles') ? `<button class="btn" data-a="editLot" data-id="${l.id}">Corriger</button>` : ''}${l.qty > 0 && can('lots_retirer') ? `<button class="btn" data-a="retireLot" data-id="${l.id}">Retirer du stock</button>` : ''}</div>
+  <div class="col"><h3>Provenance</h3>${l.received.length ? `<div>${l.received.map((x) => `<div class="li"><div class="g"><b>${esc(x.sup || 'Fournisseur inconnu')}</b><div class="sm mut">Reçu le ${FD(x.at)}${x.ono ? ', commande ' + esc(x.ono) : ''}${x.invoice_no ? ', facture ' + esc(x.invoice_no) : ''}${x.price != null && $$() ? ', ' + DH(x.price) + ' HT l\'unité' : ''}</div></div><span class="b">${U(x.qty, a.unit)}</span></div>`).join('')}</div>` : '<p class="mut sm">Pas de livraison enregistrée pour ce lot (import, inventaire ou emprunt).</p>'}</div>
+  <div class="col"><h3>Où il est allé</h3>${l.movements.length ? `<div>${l.movements.slice().reverse().map((m) => `<div class="li"><div class="g">${KIND[m.kind] || m.kind}${m.ref ? ' · ' + esc(m.ref) : ''}<div class="sm mut">${FDT(m.at)}${m.user ? ', ' + esc(m.user) : ''}${m.note && !m.ref ? ', ' + esc(m.note) : ''}</div></div><span class="b ${m.qty > 0 ? 'ok' : ''}">${sq(m.qty)}</span></div>`).join('')}</div>` : '<p class="mut sm">Aucun mouvement enregistré.</p>'}</div>
+  </aside>`;
+}
 function vArt() {
   const F = S.art;
   const base = F.archived ? D.arts.filter((a) => !a.active) : D.active;
@@ -227,7 +259,8 @@ function vArt() {
   const ar = (k) => (F.sort === k ? (F.dir > 0 ? ' ↑' : ' ↓') : '');
   const chips = [['', 'Tous'], ['low', 'Sous le seuil'], ['out', 'En rupture'], ['ok', 'Stock suffisant'], ['exp', 'Avec périmés'], ...($$() ? [['noprice', 'Sans prix']] : [])];
   const shown = list.slice(0, 400);
-  return `<div class="hd"><div><h1>Articles</h1><p class="mut">${N(list.length)} sur ${N(base.length)}${F.sort === 'couv' ? ', les plus urgents en premier' : ''}</p></div>
+  if (F.tab === 'lot') return vLots();
+  return `${artTabs()}<div class="hd"><div><h1>Articles</h1><p class="mut">${N(list.length)} sur ${N(base.length)}${F.sort === 'couv' ? ', les plus urgents en premier' : ''}</p></div>
     <div class="row">${can('export+voir_couts') ? '<a class="btn" href="/api/export?kind=articles">Exporter (Excel)</a>' : ''}${can('articles') ? '<button class="btn p" data-a="newArt">Nouvel article</button>' : ''}</div></div>
   <div class="col">
     <div class="row">${chips.map(([k, l]) => `<button class="chip ${F.st === k ? 'on' : ''}" data-a="setF" data-k="st" data-val="${k}">${l}</button>`).join('')}</div>
@@ -246,7 +279,7 @@ function vArt() {
     <th style="width:14%"><button data-a="sort" data-k="couv">Tient encore${ar('couv')}</button></th>
     <th class="hs" style="width:13%">Péremption</th><th class="r" style="width:20%"></th></tr></thead><tbody>
     ${shown.map((a) => `<tr>${CA ? `<td><input type="checkbox" aria-label="Sélectionner ${esc(a.name)}" data-a="selTog" data-id="${a.id}" ${sel.has(a.id) ? 'checked' : ''} style="width:18px;height:18px"></td>` : ''}<td><button class="art" data-a="openArt" data-id="${a.id}">${tube(a)}<span><span class="n">${esc(a.name)}</span><span class="sm mut">${esc(a.code)}, ${esc(a.famN)}${a.supN ? ', ' + esc(a.supN) : ''}</span></span></button></td>
-      <td><span class="${a.sCls}">${U(a.stock, a.unit)}</span><br><span class="sm mut">seuil ${N(a.threshold)}${a.expired ? `, <span class="bad">${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</span></td>
+      <td><span class="${a.sCls}">${U(a.stock, a.unit)}</span><br><span class="sm mut">seuil ${N(a.threshold)}${a.expired ? `, <span class="bad">${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}${a.blocked ? `, <span class="bad">${N(a.blocked)} bloqué${a.blocked > 1 ? 's' : ''}</span>` : ''}</span></td>
       <td><span class="${a.sCls}">${a.couv}</span>${a.onOrder ? '<br><span class="tag blue">En commande</span>' : ''}</td>
       <td class="hs"><span class="${a.next ? eCls(a.next.expiry) : 'mut'}">${a.next ? FD(a.next.expiry) : a.lots.length ? '—' : 'Pas de lot'}</span></td>
       <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:8px">${a.active ? `${can('sortie') ? `<button class="btn s" data-a="toSlip" data-id="${a.id}" ${a.stock > 0 ? '' : 'disabled'}>Sortir</button>` : ''}${can('commandes') ? `<button class="btn s" data-a="toOrder" data-id="${a.id}">Commander</button>` : ''}` : (can('articles') ? `<button class="btn s" data-a="restoreArt" data-id="${a.id}">Réactiver</button>` : '')}</div></td></tr>`).join('')}
@@ -257,20 +290,20 @@ function vArt() {
 function detView() {
   const a = art(S.det);
   const lots = a.lots;
-  const firstGood = lots.find((l) => !l.expiry || days(l.expiry) >= 0);
+  const firstGood = lots.find((l) => !l.blocked && (!l.expiry || days(l.expiry) >= 0));
   const mv = S.detMv;
   return `<button class="scr" data-a="close" aria-label="Fermer"></button><aside class="dr" role="dialog" aria-modal="true" aria-label="Fiche article">
   <div class="row" style="justify-content:space-between;flex-wrap:nowrap;align-items:flex-start"><div><h2 style="font-size:24px">${esc(a.name)}</h2><p class="mut">${esc(a.code)}, ${esc(a.famN)}${a.active ? '' : ', archivé'}</p></div>${X('close')}</div>
   <div class="row" style="gap:24px;flex-wrap:nowrap">${tube(a, 'rk')}<div class="col"><div><div style="font-size:30px;line-height:1.1" class="b">${U(a.stock, a.unit)}</div>
     <div class="${a.sCls}">${a.stock <= 0 ? 'En rupture' : a.lo ? 'Sous le seuil, tient encore ' + a.couv : a.cv === Infinity ? 'Aucune sortie ces 3 derniers mois' : 'Tient encore ' + a.couv}</div>
     <div class="sm mut">${a.conso ? N(a.conso) + ' utilisés par mois en moyenne' : 'Pas encore de consommation mesurée'}${a.onOrder ? `, ${N(a.onOrder)} en commande` : ''}</div>
-    ${a.expired ? `<div class="sm bad">${U(a.expired, a.unit)} périmé${a.expired > 1 ? 's' : ''} encore en stock</div>` : ''}</div>
+    ${a.expired ? `<div class="sm bad">${U(a.expired, a.unit)} périmé${a.expired > 1 ? 's' : ''} encore en stock</div>` : ''}${a.blocked ? `<div class="sm bad">${U(a.blocked, a.unit)} dans un lot bloqué</div>` : ''}</div>
     <div class="row"><span>Seuil</span>${can('articles') ? `<div class="st"><button aria-label="Baisser le seuil" data-a="thr" data-d="-1">−</button><input aria-label="Seuil" value="${N(a.threshold)}" data-a2="thrSet" inputmode="decimal"><button aria-label="Monter le seuil" data-a="thr" data-d="1">+</button></div>` : `<b>${N(a.threshold)}</b>`}</div></div></div>
   ${a.active ? `<div class="row">${can('sortie') ? `<button class="btn p" style="flex:1" data-a="toSlip" data-id="${a.id}" ${a.stock > 0 ? '' : 'disabled'}>Sortir</button>` : ''}${can('commandes') ? `<button class="btn" style="flex:1" data-a="toOrder" data-id="${a.id}">Commander</button>` : ''}${can('articles') ? `<button class="btn" data-a="editArt" data-id="${a.id}">Modifier</button>` : ''}</div>` : (can('articles') ? `<button class="btn" data-a="restoreArt" data-id="${a.id}">Réactiver l'article</button>` : '')}
-  <div class="col"><h3>Lots en stock</h3><div>${lots.map((l) => `<div class="li"><div class="g"><span class="b">${esc(l.lot)}</span> ${l === firstGood && lots.length > 1 ? '<span class="tag blue">À utiliser d\'abord</span>' : ''}<div class="sm mut">${U(l.qty, a.unit)}${l.expiry ? ', péremption ' + FD(l.expiry) : ''}</div></div><span class="${eCls(l.expiry)}">${when(l.expiry)}</span>
+  <div class="col"><h3>Lots en stock</h3><div>${lots.map((l) => `<div class="li"><div class="g"><button class="lnk" style="min-height:0;padding:0" data-a="openLot" data-id="${l.id}">${esc(l.lot)}</button> ${l.blocked ? '<span class="tag red">Bloqué</span>' : l === firstGood && lots.length > 1 ? '<span class="tag blue">À utiliser d\'abord</span>' : ''}<div class="sm mut">${U(l.qty, a.unit)}${l.expiry ? ', péremption ' + FD(l.expiry) : ''}</div></div><span class="${eCls(l.expiry)}">${when(l.expiry)}</span>
     ${can('articles') ? `<button class="lnk" data-a="editLot" data-id="${l.id}">Corriger</button>` : ''}${can('lots_retirer') ? `<button class="lnk" style="color:#b00f4b" data-a="retireLot" data-id="${l.id}">Retirer</button>` : ''}</div>`).join('') || '<div class="empty">Aucun lot en stock.</div>'}</div></div>
   <div class="col"><h3>Achat</h3><div><div class="tot"><span class="mut">Fournisseur</span><span>${esc(a.supN || 'Non renseigné')}</span></div>${$$() ? `<div class="tot"><span class="mut">Prix d'achat HT</span><span>${DH(a.price)}</span></div><div class="tot"><span class="mut">TVA</span><span>${N(a.vat)} %</span></div>` : ''}${a.barcode ? `<div class="tot"><span class="mut">Code-barres</span><span>${esc(a.barcode)}</span></div>` : ''}</div>${a.notes ? `<p class="sm">${esc(a.notes)}</p>` : ''}</div>
-  <div class="col"><h3>Mouvements</h3><div>${mv === null ? '<p class="mut">Chargement…</p>' : mv.length ? mv.slice(0, 40).map((m) => `<div class="li"><div class="g">${KIND[m.kind] || m.kind}${m.note ? ', ' + esc(m.note) : ''}<div class="sm mut">${FDT(m.at)}${m.lot ? ', lot ' + esc(m.lot) : ''}${m.user ? ', ' + esc(m.user) : ''}</div></div><span class="b ${m.qty > 0 ? 'ok' : ''}">${m.qty > 0 ? '+' : '−'}${N(Math.abs(m.qty))}</span></div>`).join('') : '<p class="mut">Aucun mouvement.</p>'}</div></div>
+  <div class="col"><h3>Mouvements</h3><div>${mv === null ? '<p class="mut">Chargement…</p>' : mv.length ? mv.slice(0, 40).map((m) => `<div class="li"><div class="g">${KIND[m.kind] || m.kind}${m.note ? ', ' + esc(m.note) : ''}<div class="sm mut">${FDT(m.at)}${m.lot ? ', lot ' + esc(m.lot) : ''}${m.user ? ', ' + esc(m.user) : ''}</div></div><span class="b ${m.qty > 0 ? 'ok' : ''}">${sq(m.qty)}</span></div>`).join('') : '<p class="mut">Aucun mouvement.</p>'}</div></div>
   </aside>`;
 }
 async function openArt(id) { S.det = id; S.detMv = null; S.q = ''; S.modal = null; render(); try { S.detMv = await api('/api/movements?article=' + id); } catch (e) { S.detMv = []; } if (S.det === id) render(); }
@@ -302,7 +335,7 @@ function slipLines() {
     let txt = '';
     if (R) txt = l.lot_id ? 'Revient dans le lot ' + ((a.lots.find((x) => x.id === +l.lot_id) || {}).lot || '') : 'Revient dans le lot en cours';
     else if (l.lot_id) { const x = a.lots.find((y) => y.id === +l.lot_id); txt = x ? `Lot ${x.lot} (${U(x.qty, a.unit)})` : 'Lot vide'; }
-    else { let r = l.qty; txt = a.lots.filter((x) => !x.expiry || days(x.expiry) >= 0).filter((x) => { if (r <= 0) return false; r -= x.qty; return true; }).map((x) => 'Lot ' + x.lot + (x.expiry ? ', périme ' + when(x.expiry).toLowerCase() : '')).join(' puis '); }
+    else { let r = l.qty; txt = a.lots.filter((x) => !x.blocked && (!x.expiry || days(x.expiry) >= 0)).filter((x) => { if (r <= 0) return false; r -= x.qty; return true; }).map((x) => 'Lot ' + x.lot + (x.expiry ? ', périme ' + when(x.expiry).toLowerCase() : '')).join(' puis '); }
     return { ...l, a, i, txt };
   });
 }
@@ -325,7 +358,7 @@ function vSor() {
     ${P ? `<div class="col" style="gap:8px"><span class="sm mut">Prêté à</span><div class="row">${labs.map((l) => `<button class="chip ${+F.lab === l.id ? 'on' : ''}" data-a="setLab" data-id="${l.id}">${esc(l.name)}</button>`).join('')}<button class="lnk" data-a="labNew">+ Ajouter un laboratoire</button></div></div>`
     : `<div class="col" style="gap:8px"><span class="sm mut">${R ? 'Vient de' : 'Pour'}</span><div class="row">${benches.map((b) => `<button class="chip ${F.bench === b.name ? 'on' : ''}" data-a="setBench" data-n="${esc(b.name)}">${esc(b.name)}</button>`).join('') || '<span class="mut sm">Ajoutez des paillasses dans Réglages.</span>'}</div></div>`}
     ${lines.length ? `<div>${lines.map((l) => `<div class="li"><div class="g"><div class="b">${esc(l.a.name)}</div><div class="sm mut">${esc(l.txt)}</div>
-      <select class="in s" style="margin-top:6px" data-b="sor.lines.${l.i}.lot_id" data-r aria-label="Lot"><option value="">${R ? 'Lot en cours (automatique)' : 'Automatique : périme en premier'}</option>${l.a.lots.filter((x) => R || can('sortie_perime') || (!x.expiry || days(x.expiry) >= 0)).map((x) => `<option value="${x.id}" ${+l.lot_id === x.id ? 'selected' : ''}>${!R && x.expiry && days(x.expiry) < 0 ? 'PÉRIMÉ · ' : ''}Lot ${esc(x.lot)}, ${U(x.qty, l.a.unit)}${x.expiry ? ', ' + FD(x.expiry) : ''}</option>`).join('')}</select></div>
+      <select class="in s" style="margin-top:6px" data-b="sor.lines.${l.i}.lot_id" data-r aria-label="Lot"><option value="">${R ? 'Lot en cours (automatique)' : 'Automatique : périme en premier'}</option>${l.a.lots.filter((x) => (R || !x.blocked) && (R || can('sortie_perime') || (!x.expiry || days(x.expiry) >= 0))).map((x) => `<option value="${x.id}" ${+l.lot_id === x.id ? 'selected' : ''}>${!R && x.expiry && days(x.expiry) < 0 ? 'PÉRIMÉ · ' : ''}Lot ${esc(x.lot)}, ${U(x.qty, l.a.unit)}${x.expiry ? ', ' + FD(x.expiry) : ''}</option>`).join('')}</select></div>
       <div class="st"><button aria-label="Retirer un" data-a="slipQ" data-i="${l.i}" data-d="-1">−</button><input inputmode="decimal" aria-label="Quantité" value="${N(l.qty)}" data-a2="slipSet" data-i="${l.i}"><button aria-label="Ajouter un" data-a="slipQ" data-i="${l.i}" data-d="1">+</button></div>
       <button class="x" aria-label="Retirer la ligne" data-a="slipDel" data-i="${l.i}">${ic('x')}</button></div>`).join('')}</div>`
       : '<div class="empty"><p class="b">Le bon est vide</p><p class="mut">Choisissez un article dans la liste ou scannez-le.</p></div>'}
@@ -501,7 +534,7 @@ function vInv() {
   <div class="row"><button class="chip ${S.inv.scan ? 'on' : ''}" data-a="invScan">${ic('liv')} Compter en scannant</button>${S.inv.scan ? '<span class="sm mut">Chaque bip ajoute la quantité choisie à l\'article scanné.</span>' : ''}</div>
   ${S.inv.scan ? scanPanel() : `<div class="row"><input class="in" type="search" id="invq" style="max-width:460px" placeholder="Chercher un article dans tout le stock (nom, code, lot ou scan)" value="${esc(S.inv.q)}" data-b="inv.q" data-r autocomplete="off">${S.inv.q ? `<span class="sm mut">${plural(list.length, 'résultat', 'résultats')}, tous groupes confondus</span><button class="lnk" data-a="invClear">Effacer</button>` : ''}</div>
   <div class="row" style="${S.inv.q ? 'opacity:.45' : ''}">${groups.map((f) => `<button class="chip ${S.inv.key === f.id && !S.inv.q ? 'on' : ''}" data-a="invFam" data-id="${f.id}">${S.inv.by === 'fam' ? `<span class="dot" style="background:${f.color}"></span>` : ''}${esc(f.name)} <span class="sm" style="opacity:.75">${D.active.filter((a) => (a[S.inv.by === 'sup' ? 'supplier_id' : 'family_id'] || 0) === f.id).length}</span></button>`).join('') || '<span class="mut">Aucun groupe.</span>'}</div>`}
-  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:46%">Article</th><th>Théorique</th><th>Compté</th><th>Écart</th></tr></thead><tbody>${list.map((a) => { const th = a.stock + a.expired; const c = S.inv.cnt[a.id]; const has = c !== undefined && c !== ''; const e = has ? Math.round((num(c) - th) * 1000) / 1000 : 0; return `<tr><td><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${esc(S.inv.by === 'sup' ? a.famN : (a.supN || 'sans fournisseur'))}</span>${S.inv.lots[a.id] ? `<br><span class="sm">${Object.values(S.inv.lots[a.id]).map((l) => `lot ${esc(l.lot)}${l.expiry ? ' (' + FD(l.expiry) + ')' : ''} × ${N(l.qty)}`).join(', ')}</span>` : ''}</td><td>${U(th, a.unit)}${a.expired ? `<br><span class="sm bad">dont ${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</td>
+  ${list.length ? `<div class="wrap"><table class="t"><thead><tr><th style="width:46%">Article</th><th>Théorique</th><th>Compté</th><th>Écart</th></tr></thead><tbody>${list.map((a) => { const th = a.stock + a.expired + (a.blocked || 0); const c = S.inv.cnt[a.id]; const has = c !== undefined && c !== ''; const e = has ? Math.round((num(c) - th) * 1000) / 1000 : 0; return `<tr><td><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}, ${esc(S.inv.by === 'sup' ? a.famN : (a.supN || 'sans fournisseur'))}</span>${S.inv.lots[a.id] ? `<br><span class="sm">${Object.values(S.inv.lots[a.id]).map((l) => `lot ${esc(l.lot)}${l.expiry ? ' (' + FD(l.expiry) + ')' : ''} × ${N(l.qty)}`).join(', ')}</span>` : ''}</td><td>${U(th, a.unit)}${a.expired ? `<br><span class="sm bad">dont ${N(a.expired)} périmé${a.expired > 1 ? 's' : ''}</span>` : ''}</td>
     <td><input class="in s" style="max-width:110px" inputmode="decimal" aria-label="Compté, ${esc(a.name)}" id="ic-${a.id}" value="${esc(c ?? '')}" data-b="inv.cnt.${a.id}" data-r2></td><td class="${e ? 'warn' : 'mut'}">${!has ? '' : e === 0 ? 'Juste' : (e > 0 ? '+' : '−') + N(Math.abs(e))}</td></tr>`; }).join('')}</tbody></table></div>`
     : (S.inv.scan ? '<div class="empty"><p class="b">Rien de scanné pour le moment</p><p class="mut">Cliquez dans la case de scan et bipez les boîtes une par une.</p></div>' : S.inv.q ? '<div class="empty"><p class="b">Aucun article trouvé</p><p class="mut">Vérifiez le code, ou essayez un mot plus court.</p></div>' : '<div class="empty"><p class="b">Aucun article dans ce groupe</p></div>')}
   ${S.data.counts.length ? `<section class="col"><h2>Inventaires passés</h2><div>${S.data.counts.slice(0, 8).map((c) => `<div class="li"><div class="g"><b>${esc(c.family_id ? (D.fam.get(c.family_id) || {}).name : 'Divers')}</b><div class="sm mut">${FDT(c.at)}, ${esc(c.user || '')}</div></div><span>${plural(c.lines, 'article compté', 'articles comptés')}, ${plural(c.diffs, 'écart', 'écarts')}</span></div>`).join('')}</div></section>` : ''}`;
@@ -614,7 +647,7 @@ function vHis() {
   return `<div class="hd"><div><h1>Historique des mouvements</h1><p class="mut">Chaque entrée et sortie, avec qui l'a faite. Les 1 500 derniers mouvements sont affichés.</p>${hp ? `<p class="sm mut">Historique effacé le ${FDT(hp.at)} par ${esc(hp.by)}${hp.before ? ` (mouvements avant le ${FD(hp.before)})` : ''}.</p>` : ''}</div>
     <div class="row">${can('export') ? '<a class="btn" href="/api/export?kind=movements">Exporter tout (Excel)</a>' : ''}${can('admin') ? '<button class="btn d" data-a="purgeHist">Effacer l\'historique</button>' : ''}</div></div>
   <div class="row"><input class="in" style="max-width:380px" placeholder="Filtrer : article, lot, personne…" value="${esc(H.q)}" data-b="hist.q" data-r id="hq"><select class="in" style="width:auto" data-b="hist.kind" data-r><option value="">Tous les types</option>${Object.entries(KIND).map(([k, l]) => `<option value="${k}" ${H.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-  ${H.rows === null ? '<p class="mut">Chargement…</p>' : rows.length ? `<div class="wrap"><table class="t"><thead><tr><th>Date</th><th>Article</th><th class="hs">Lot</th><th>Type</th><th class="r">Qté</th><th class="hs">Par</th></tr></thead><tbody>${rows.slice(0, 600).map((m) => `<tr><td class="sm">${FDT(m.at)}</td><td><b>${esc(m.article)}</b>${m.note ? `<br><span class="sm mut">${esc(m.note)}</span>` : ''}</td><td class="hs sm">${esc(m.lot || '')}</td><td>${KIND[m.kind] || m.kind}</td><td class="r b ${m.qty > 0 ? 'ok' : ''}">${m.qty > 0 ? '+' : '−'}${N(Math.abs(m.qty))}</td><td class="hs sm">${esc(m.user || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p class="b">Aucun mouvement</p></div>'}`;
+  ${H.rows === null ? '<p class="mut">Chargement…</p>' : rows.length ? `<div class="wrap"><table class="t"><thead><tr><th>Date</th><th>Article</th><th class="hs">Lot</th><th>Type</th><th class="r">Qté</th><th class="hs">Par</th></tr></thead><tbody>${rows.slice(0, 600).map((m) => `<tr><td class="sm">${FDT(m.at)}</td><td><b>${esc(m.article)}</b>${m.note ? `<br><span class="sm mut">${esc(m.note)}</span>` : ''}</td><td class="hs sm">${esc(m.lot || '')}</td><td>${KIND[m.kind] || m.kind}</td><td class="r b ${m.qty > 0 ? 'ok' : ''}">${sq(m.qty)}</td><td class="hs sm">${esc(m.user || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><p class="b">Aucun mouvement</p></div>'}`;
 }
 
 // ---------- Réglages ----------
@@ -723,7 +756,7 @@ function renderNow() {
   else {
     derive();
     const V = { val: vVal, home: vHome, art: vArt, sor: vSor, cmd: vCmd, liv: vLiv, per: vPer, inv: vInv, ech: vEch, reg: vReg, fou: vFou, his: vHis, set: vSet }[S.view] || vHome;
-    app.innerHTML = shell(V()) + (S.det && !S.modal ? detView() : '') + modalView() +
+    app.innerHTML = shell(V()) + (S.det && !S.modal ? detView() : '') + (S.lot && !S.modal && !S.det ? lotView() : '') + modalView() +
       (S.toast ? `<div class="toast ${S.toast.err ? 'err' : ''}" role="status"><span>${esc(S.toast.msg)}</span>${S.toast.undo ? '<button data-a="undo">Annuler</button>' : ''}<button class="x" aria-label="Fermer le message" data-a="noToast">${ic('x')}</button></div>` : '');
   }
   if ($('.body')) $('.body').scrollTop = scroll;
@@ -738,6 +771,7 @@ document.addEventListener('input', (e) => {
   const el = e.target; const b = el.dataset.b; if (!b) return;
   setPath(b, el.type === 'checkbox' ? el.checked : el.value);
   if (b.startsWith('sor.lines.') && b.endsWith('lot_id')) { const l = S.sor.lines[+b.split('.')[2]]; l.lot_id = el.value ? +el.value : ''; }
+  if (b === 'lotq') searchLots();
   if (el.hasAttribute('data-r') || el.type === 'checkbox' || el.tagName === 'SELECT') render();
   else if (el.hasAttribute('data-r2')) { clearTimeout(el._t); el._t = setTimeout(render, 450); }
 });
@@ -749,7 +783,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   const el = e.target;
-  if (e.key === 'Escape') { if (S.modal || S.det) { H.close(); return; } if (S.q || S.cmd.pq) { S.q = ''; S.cmd.pq = ''; render(); return; } }
+  if (e.key === 'Escape') { if (S.modal || S.det || S.lot) { H.close(); return; } if (S.q || S.cmd.pq) { S.q = ''; S.cmd.pq = ''; render(); return; } }
   if (e.key !== 'Enter' || el.tagName === 'TEXTAREA') return;
   if (el.dataset.a2) { e.preventDefault(); H2[el.dataset.a2](el); return; }
   if (el.id === 'q') { e.preventDefault(); const f = findByScan(el.value); const list = D.active.filter((a) => match(a, S.q)); const a = f ? f.a : list[0]; if (a) openArt(a.id); return; }
@@ -791,12 +825,12 @@ const H = {
   pickUser: (d) => { S.login.uid = d.id; S.login.err = ''; render(); $('#pin') && $('#pin').focus(); },
   logout: async () => { S.toast = null; S.modal = null; S.det = null; S.view = 'home'; try { await api('/api/logout', {}); } catch (e) {} showLogin(); },
   nav: (d) => go(d.v),
-  close: () => { const back = S.modal && S.modal.onCancel; S.modal = back || null; if (!back) S.det = null; render(); },
+  close: () => { const back = S.modal && S.modal.onCancel; S.modal = back || null; if (!back) { S.det = null; S.lot = null; } render(); },
   undo: async () => { const u = S.toast && S.toast.undo; S.toast = null; if (u) { const { type, ...p } = u; await act(type, p); } },
   noToast: () => { S.toast = null; render(); },
-  openArt: (d) => openArt(d.id),
+  openArt: (d) => { S.lot = null; openArt(d.id); },
   newSlip: () => go('sor', { sor: { ...S.sor, mode: 'S' } }),
-  toSlip: (d) => { S.det = null; if (S.sor.mode !== 'S') S.sor = { ...S.sor, mode: 'S', lines: [] }; addSlip(d.id, d.lot ? +d.lot : null); go('sor'); },
+  toSlip: (d) => { S.det = null; S.lot = null; if (S.sor.mode !== 'S') S.sor = { ...S.sor, mode: 'S', lines: [] }; addSlip(d.id, d.lot ? +d.lot : null); go('sor'); },
   toOrder: async (d) => { const a = art(d.id); S.cmd.pq = ''; await act('draft.set', { article_id: a.id, qty: D.drafts.get(a.id) || Math.max(1, Math.ceil(Math.max(a.conso * 2, a.threshold * 2) - a.stock)) }, { quiet: true }); S.cmd.sup = a.supplier_id || 0; go('cmd'); toast(`${a.name} ajouté à la commande.`); render(); },
   prepare: async () => { await act('draft.suggest'); const first = S.data.drafts[0]; S.cmd.sup = first ? (art(first.article_id).supplier_id || 0) : null; go('cmd'); },
   setF: (d) => { S.art[d.k] = d.val; render(); },
@@ -808,8 +842,8 @@ const H = {
   delArt: () => { const v = S.modal.v; confirmBox('Supprimer cet article ?', `« ${v.name} » sera supprimé. S'il a un historique, il sera archivé et pourra être réactivé.`, 'Supprimer', async () => !!(await act('article.delete', { id: v.id }))); },
   restoreArt: (d) => { const a = art(d.id); act('article.save', { ...a, track_expiry: !!a.track_expiry }); },
   thr: (d) => { const a = art(S.det); act('article.threshold', { id: a.id, threshold: Math.max(0, a.threshold + +d.d) }); },
-  retireLot: (d) => { const a = D.arts.find((x) => x.lots.some((l) => l.id === d.id)); const l = a && a.lots.find((x) => x.id === d.id); if (!l) return; confirmBox('Retirer ce lot du stock ?', `${U(l.qty, a.unit)} de « ${a.name} », lot ${l.lot}, seront sortis du stock${l.expiry && days(l.expiry) < 0 ? ' comme périmés' : ''}.`, 'Retirer', async () => { const r = await act('lot.retire', { id: l.id }); if (r && S.det) openArt(S.det); return !!r; }); },
-  editLot: (d) => { const a = D.arts.find((x) => x.lots.some((l) => l.id === d.id)); const l = a.lots.find((x) => x.id === d.id); openForm({ title: 'Corriger le lot', text: a.name, ok: 'Enregistrer', v: { lot: l.lot, expiry: l.expiry || '' }, fields: [{ k: 'lot', label: 'N° de lot' }, { k: 'expiry', label: 'Péremption', type: 'date' }], onOk: async (v) => { const r = await act('lot.edit', { id: l.id, ...v }); if (r && S.det) openArt(S.det); return !!r; } }); },
+  retireLot: (d) => { const a = D.arts.find((x) => x.lots.some((l) => l.id === d.id)); const l = a && a.lots.find((x) => x.id === d.id); if (!l) return; confirmBox('Retirer ce lot du stock ?', `${U(l.qty, a.unit)} de « ${a.name} », lot ${l.lot}, seront sortis du stock${l.expiry && days(l.expiry) < 0 ? ' comme périmés' : ''}.`, 'Retirer', async () => { const r = await act('lot.retire', { id: l.id }); if (r && S.det) openArt(S.det); if (r && S.lot) openLot(S.lot.id); return !!r; }); },
+  editLot: (d) => { const fromLot = S.lot && S.lot.id === d.id && S.lot.d; const a = fromLot ? art(S.lot.d.article_id) : D.arts.find((x) => x.lots.some((l) => l.id === d.id)); const l = fromLot ? S.lot.d : a.lots.find((x) => x.id === d.id); openForm({ title: 'Corriger le lot', text: a.name, ok: 'Enregistrer', v: { lot: l.lot, expiry: l.expiry || '' }, fields: [{ k: 'lot', label: 'N° de lot' }, { k: 'expiry', label: 'Péremption', type: 'date' }], onOk: async (v) => { const r = await act('lot.edit', { id: l.id, ...v }); if (r && S.det) openArt(S.det); if (r && fromLot) openLot(d.id); return !!r; } }); },
   sorMode: (d) => { if (S.sor.mode !== d.m) S.sor = { ...S.sor, mode: d.m, lines: [], bq: '' }; render(); },
   setBench: (d) => { S.sor.bench = d.n; render(); },
   addSlip: (d) => { addSlip(d.id); render(); setTimeout(() => $('#bq') && $('#bq').focus(), 0); },
@@ -857,6 +891,10 @@ const H = {
   invScan: () => { S.inv.scan = !S.inv.scan; S.inv.q = ''; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); },
   scanUndo: () => { const I = S.inv, x = I.log.pop(); if (!x) return; I.cnt[x.id] = String(Math.max(0, num(I.cnt[x.id]) - x.n)); if (x.key && I.lots[x.id] && I.lots[x.id][x.key]) { I.lots[x.id][x.key].qty -= x.n; if (I.lots[x.id][x.key].qty <= 0) delete I.lots[x.id][x.key]; } if (!I.log.some((y) => y.id === x.id)) { delete I.cnt[x.id]; delete I.lots[x.id]; I.order = I.order.filter((i) => i !== x.id); } const a = art(x.id); I.last = { ok: true, title: a.name, sub: `Bip annulé (−${N(x.n)})`, total: U(num(I.cnt[x.id] || 0), a.unit) }; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 0); },
   scanReset: () => confirmBox('Tout recommencer ?', 'Les quantités scannées depuis le début seront effacées. Rien n\'a encore été enregistré.', 'Effacer', () => { Object.assign(S.inv, { cnt: {}, lots: {}, order: [], log: [], last: null }); return true; }),
+  artTab: (d) => { S.art.tab = d.k; render(); setTimeout(() => { const i = $(d.k === 'lot' ? '#lotq' : '#q'); if (i && d.k === 'lot') i.focus(); }, 0); },
+  openLot: (d) => openLot(d.id),
+  lotBlock: (d) => { const id = d.id; openForm({ title: 'Bloquer ce lot ?', text: "Le lot reste en stock mais personne ne pourra le sortir ni le prêter tant qu'il est bloqué.", ok: 'Bloquer', danger: true, v: { reason: '' }, fields: [{ k: 'reason', label: 'Raison', ph: 'Contrôle qualité non conforme, rappel du fournisseur…' }], onOk: async (v) => { const r = await act('lot.block', { id, reason: v.reason }); if (!r) return false; openLot(id); return true; } }); },
+  lotUnblock: async (d) => { const r = await act('lot.unblock', { id: d.id }); if (r) openLot(d.id); },
   invNewArt: () => { H.newArt(); S.modal.v.family_id = S.inv.by === 'fam' && S.inv.key ? S.inv.key : S.modal.v.family_id; S.modal.v.supplier_id = S.inv.by === 'sup' && S.inv.key ? S.inv.key : ''; S.modal.after = { type: 'inv' }; render(); },
   linkNew: () => { const m = S.modal; H.newArt(); S.modal.v.barcode = m.gtin; S.modal.after = { type: 'scan', g: m.g, n: m.n }; render(); setTimeout(() => $('#f-name') && $('#f-name').focus(), 30); },
   linkPick: async (d) => { const m = S.modal; const r = await act('article.barcode', { id: d.id, barcode: m.gtin }); if (!r) return; S.modal = null; countScan(art(d.id), m.g, m.n); render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); },

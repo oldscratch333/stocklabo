@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS count_lines(id INTEGER PRIMARY KEY, count_id INTEGER 
 `);
   const addCol = (t, c, def) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
   addCol('labs', 'email', "TEXT DEFAULT ''"); addCol('labs', 'address', "TEXT DEFAULT ''"); addCol('labs', 'notes', "TEXT DEFAULT ''");
+  addCol('lots', 'blocked', 'TEXT'); addCol('lots', 'blocked_at', 'TEXT');
   addCol('exchanges', 'grp', 'TEXT');
   db.exec("UPDATE movements SET ref_type='exchange_annule' WHERE ref_type='exchange' AND (ref_id NOT IN (SELECT id FROM exchanges) OR at < (SELECT at FROM exchanges WHERE id=ref_id))"); addCol('exchanges', 'year', 'INTEGER'); addCol('exchanges', 'seq', 'INTEGER');
   if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) seed();
@@ -112,7 +113,7 @@ const qty = (v) => { const n = num(v, NaN); if (!Number.isFinite(n) || n <= 0) f
 const id = (v) => { const n = parseInt(v, 10); return n > 0 ? n : null; };
 const getSet = (k, d = '') => (one('SELECT v FROM settings WHERE k=?', k) || {}).v ?? d;
 const setSet = (k, v) => run('INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, String(v));
-const isGood = (l, d = today()) => !l.expiry || l.expiry >= d;
+const isGood = (l, d = today()) => !l.blocked && (!l.expiry || l.expiry >= d);
 
 function nextNo(table, prefix, y = year()) {
   const r = one(`SELECT MAX(seq) m FROM ${table} WHERE year=?` + (table === 'slips' ? ' AND kind=?' : ''), ...(table === 'slips' ? [y, prefix[0]] : [y]));
@@ -134,6 +135,7 @@ function move(ctx, aid, lotId, q, kind, refType, refId, note = '') {
 function take(ctx, aid, q, kind, refType, refId, opts = {}) {
   const a = article(aid);
   let lots = opts.lotId ? all('SELECT * FROM lots WHERE id=? AND article_id=?', opts.lotId, aid) : fefoLots(aid, opts.includeExpired);
+  if (opts.checkExpired && lots.some((l) => l.blocked)) fail(`Le lot ${lots.find((l) => l.blocked).lot} de « ${a.name} » est bloqué (${lots.find((l) => l.blocked).blocked}). Débloquez-le d'abord dans Articles > Lots.`);
   if (opts.checkExpired && lots.some((l) => !isGood(l)) && !permsOf(ctx.user).has('sortie_perime')) fail(`Ce lot de « ${a.name} » est périmé. Votre compte n'a pas le droit de sortir un lot périmé.`);
   const avail = lots.reduce((s, l) => s + l.qty, 0);
   if (avail + 1e-9 < q) fail(`Stock insuffisant pour « ${a.name} » : il reste ${fmtQ(avail)}${opts.lotId ? ' dans ce lot' : ''}.`);
@@ -177,7 +179,7 @@ const PERMS = {
 const NEED = {
   'slip.create': 'sortie', 'slip.cancel': 'sortie_annuler', 'me.pin': null,
   'article.save': 'articles', 'article.delete': 'articles', 'article.threshold': 'articles', 'article.bulk': 'articles', 'article.barcode': 'inventaire', 'lot.edit': 'articles',
-  'lot.retire': 'lots_retirer', 'lot.unretire': 'lots_retirer',
+  'lot.retire': 'lots_retirer', 'lot.unretire': 'lots_retirer', 'lot.block': 'lots_retirer', 'lot.unblock': 'lots_retirer',
   'draft.set': 'commandes', 'draft.suggest': 'commandes', 'draft.clear': 'commandes', 'order.send': 'commandes', 'order.cancel': 'commandes',
   'delivery.receive': 'livraisons', 'count.validate': 'inventaire',
   'exchange.create': 'echanges', 'exchange.batch': 'echanges', 'exchange.return': 'echanges', 'exchange.delete': 'echanges', 'exchange.deleteGroup': 'echanges',
@@ -243,6 +245,19 @@ A['lot.unretire'] = (ctx, p) => {
   const l = one('SELECT * FROM lots WHERE id=?', id(p.id)); if (!l) fail('Lot introuvable.');
   give(ctx, l.article_id, qty(p.qty), 'annulation', 'lot', l.id, { lotId: l.id, note: 'Retrait annulé' });
   return { msg: `Lot ${l.lot} remis en stock.` };
+};
+A['lot.block'] = (ctx, p) => {
+  const l = one('SELECT * FROM lots WHERE id=?', id(p.id)); if (!l) fail('Lot introuvable.');
+  const why = str(p.reason, 200); if (!why) fail('Indiquez la raison du blocage.');
+  run('UPDATE lots SET blocked=?, blocked_at=? WHERE id=?', why, now(), l.id);
+  move(ctx, l.article_id, l.id, 0, 'blocage', 'lot', l.id, 'Lot bloqué : ' + why);
+  return { msg: `Lot ${l.lot} bloqué. Il ne peut plus sortir du stock.`, undo: { type: 'lot.unblock', id: l.id } };
+};
+A['lot.unblock'] = (ctx, p) => {
+  const l = one('SELECT * FROM lots WHERE id=?', id(p.id)); if (!l) fail('Lot introuvable.');
+  run('UPDATE lots SET blocked=NULL, blocked_at=NULL WHERE id=?', l.id);
+  move(ctx, l.article_id, l.id, 0, 'blocage', 'lot', l.id, 'Lot débloqué');
+  return { msg: `Lot ${l.lot} débloqué.` };
 };
 A['lot.edit'] = (ctx, p) => {
   const l = one('SELECT * FROM lots WHERE id=?', id(p.id)); if (!l) fail('Lot introuvable.');
@@ -603,7 +618,8 @@ function articleStats() {
     const good = ls.filter((l) => isGood(l, d));
     const stock = good.reduce((s, l) => s + l.qty, 0);
     const conso = Math.max(0, (used.get(a.id) || 0) / span * 30);
-    return { ...a, lots: ls, stock, expired: ls.reduce((s, l) => s + l.qty, 0) - stock, conso: Math.round(conso * 100) / 100, onOrder: onOrder.get(a.id) || 0 };
+    const blocked = ls.filter((l) => l.blocked).reduce((s, l) => s + l.qty, 0);
+    return { ...a, lots: ls, stock, blocked, expired: ls.reduce((s, l) => s + l.qty, 0) - stock - blocked, conso: Math.round(conso * 100) / 100, onOrder: onOrder.get(a.id) || 0 };
   });
 }
 
@@ -871,6 +887,23 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/movements') {
         const aid = id(url.searchParams.get('article'));
         return send(res, 200, all('SELECT m.*, u.name user, l.lot FROM movements m LEFT JOIN users u ON u.id=m.user_id LEFT JOIN lots l ON l.id=m.lot_id WHERE m.article_id=? ORDER BY m.id DESC LIMIT 200', aid));
+      }
+      if (p === '/api/lot') {
+        const q = str(url.searchParams.get('q'), 60), lid = id(url.searchParams.get('id'));
+        const lots = lid ? all('SELECT * FROM lots WHERE id=?', lid) : q ? all("SELECT * FROM lots WHERE lot LIKE ? ESCAPE '\\' ORDER BY (lower(lot)=lower(?)) DESC, qty DESC LIMIT 30", '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%', q) : [];
+        const C = P.has('voir_couts');
+        return send(res, 200, lots.map((l) => {
+          const mv = all(`SELECT m.*, u.name user FROM movements m LEFT JOIN users u ON u.id=m.user_id WHERE m.lot_id=? ORDER BY m.id`, l.id).map((m) => {
+            let ref = '';
+            if (m.ref_type === 'slip') { const s = one('SELECT no, bench, cancelled_at FROM slips WHERE id=?', m.ref_id); if (s) ref = `${s.no}, ${s.bench}${s.cancelled_at ? ' (bon annulé)' : ''}`; }
+            else if (m.ref_type === 'delivery') { const d = one('SELECT d.invoice_no, o.no ono, s.name sup FROM deliveries d LEFT JOIN orders o ON o.id=d.order_id LEFT JOIN suppliers s ON s.id=d.supplier_id WHERE d.id=?', m.ref_id); if (d) ref = [d.sup, d.ono ? 'commande ' + d.ono : '', d.invoice_no ? 'facture ' + d.invoice_no : ''].filter(Boolean).join(', '); }
+            else if (m.ref_type === 'exchange') { const e = one('SELECT e.grp, l.name lab FROM exchanges e LEFT JOIN labs l ON l.id=e.lab_id WHERE e.id=?', m.ref_id); if (e) ref = [e.grp, e.lab].filter(Boolean).join(', '); }
+            return { at: m.at, kind: m.kind, qty: m.qty, note: m.note, user: m.user, ref };
+          });
+          const dl = all('SELECT dl.qty, dl.price, d.at, d.invoice_no, s.name sup, o.no ono FROM delivery_lines dl JOIN deliveries d ON d.id=dl.delivery_id LEFT JOIN suppliers s ON s.id=d.supplier_id LEFT JOIN orders o ON o.id=d.order_id WHERE dl.lot_id=?', l.id).map((x) => (C ? x : { ...x, price: null }));
+          const out = mv.filter((m) => m.qty < 0 && ['sortie', 'echange'].includes(m.kind)).reduce((t, m) => t - m.qty, 0);
+          return { ...l, received: dl, movements: mv, used: out };
+        }));
       }
       if (p === '/api/history') {
         const lim = Math.min(2000, id(url.searchParams.get('limit')) || 300);
