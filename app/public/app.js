@@ -4,12 +4,12 @@ const S = {
   data: null, view: 'home', modal: null, toast: null, print: null, menuOpen: false,
   q: '', login: { users: [], uid: null, pin: '', err: '' },
   art: { st: '', fam: '', sup: '', sort: 'couv', dir: 1, archived: false, sel: new Set() },
-  sor: { mode: 'S', bench: '', lines: [], bq: '', note: '' },
+  sor: { mode: 'S', bench: '', lab: '', lines: [], bq: '', note: '' },
   cmd: { sup: null, pq: '', note: '' },
   rec: null, recErr: '', recScan: '',
   per: { month: null },
   inv: { by: 'fam', key: null, cnt: {}, q: '', scan: false, mult: '1', lots: {}, order: [], log: [], last: null },
-  ech: { dir: 'P', lab: '', art: '', q: '1', lot: '', exp: '', aq: '' },
+  ech: { dir: 'E', lab: '', art: '', q: '1', lot: '', exp: '', aq: '', fLab: '', fSt: 'open' },
   reg: { filter: 'due', inv: { sup: '', no: '', amount: '', due: '' }, cr: { sup: '', reason: '', amount: '' } },
   hist: { rows: null, q: '', kind: '' },
   val: { by: 'fam', q: '', ttc: false },
@@ -307,31 +307,35 @@ function slipLines() {
   });
 }
 function vSor() {
-  const R = S.sor.mode === 'R', F = S.sor;
-  const benches = S.data.benches;
+  const F = S.sor;
+  if (!can('sortie') && can('echanges')) F.mode = 'P';
+  const R = F.mode === 'R', P = F.mode === 'P';
+  const benches = S.data.benches, labs = S.data.labs.filter((l) => l.active);
   if (!F.bench && benches.length) F.bench = benches[0].name;
+  if (P && !labs.some((l) => l.id === +F.lab) && labs[0]) F.lab = labs[0].id;
   const pick = D.active.filter((a) => (R || a.stock > 0 || (can('sortie_perime') && a.expired > 0)) && match(a, F.bq)).sort((x, y) => y.conso - x.conso || x.name.localeCompare(y.name, 'fr')).slice(0, 40);
   const lines = slipLines();
-  return `<div class="hd"><div><h1>${R ? 'Retour en stock' : 'Sortir du stock'}</h1><p class="mut">${R ? "Remettez en stock ce qui n'a pas servi." : 'Le lot qui périme en premier est choisi automatiquement.'}</p></div>
-    <div class="row"><button class="chip ${R ? '' : 'on'}" data-a="sorMode" data-m="S">Sortie</button><button class="chip ${R ? 'on' : ''}" data-a="sorMode" data-m="R">Retour en stock</button></div></div>
+  return `<div class="hd"><div><h1>${P ? 'Prêt à un laboratoire' : R ? 'Retour en stock' : 'Sortir du stock'}</h1><p class="mut">${P ? "Le stock sort et l'échange est suivi dans Échanges, jusqu'à ce que le labo vous le rende." : R ? "Remettez en stock ce qui n'a pas servi." : 'Le lot qui périme en premier est choisi automatiquement.'}</p></div>
+    <div class="row">${can('sortie') ? `<button class="chip ${F.mode === 'S' ? 'on' : ''}" data-a="sorMode" data-m="S">Sortie</button><button class="chip ${R ? 'on' : ''}" data-a="sorMode" data-m="R">Retour en stock</button>` : ''}${can('echanges') ? `<button class="chip ${P ? 'on' : ''}" data-a="sorMode" data-m="P">Prêt à un labo</button>` : ''}</div></div>
   <div class="two"><section>
     <input class="in" id="bq" aria-label="Chercher un article à ajouter" placeholder="Scanner un code-barres ou taper un nom, puis Entrée" value="${esc(F.bq)}" data-b="sor.bq" data-r autocomplete="off">
     <div class="pick">${pick.map((a) => `<button data-a="addSlip" data-id="${a.id}">${tube(a)}<span style="flex:1"><b>${esc(a.name)}</b><br><span class="sm mut">${U(a.stock, a.unit)} en stock</span></span><span class="tag blue">Ajouter</span></button>`).join('') || `<div class="empty"><p class="b">Aucun article</p><p class="mut">${F.bq ? 'Rien ne correspond à cette recherche.' : 'Aucun article en stock.'}</p></div>`}</div>
   </section>
-  <section class="paper"><h2>${R ? 'Bon de retour' : 'Bon de sortie'}</h2>
-    <div class="col" style="gap:8px"><span class="sm mut">${R ? 'Vient de' : 'Pour'}</span><div class="row">${benches.map((b) => `<button class="chip ${F.bench === b.name ? 'on' : ''}" data-a="setBench" data-n="${esc(b.name)}">${esc(b.name)}</button>`).join('') || '<span class="mut sm">Ajoutez des paillasses dans Réglages.</span>'}</div></div>
+  <section class="paper"><h2>${P ? 'Bon de prêt' : R ? 'Bon de retour' : 'Bon de sortie'}</h2>
+    ${P ? `<div class="col" style="gap:8px"><span class="sm mut">Prêté à</span><div class="row">${labs.map((l) => `<button class="chip ${+F.lab === l.id ? 'on' : ''}" data-a="setLab" data-id="${l.id}">${esc(l.name)}</button>`).join('')}<button class="lnk" data-a="labNew">+ Ajouter un laboratoire</button></div></div>`
+    : `<div class="col" style="gap:8px"><span class="sm mut">${R ? 'Vient de' : 'Pour'}</span><div class="row">${benches.map((b) => `<button class="chip ${F.bench === b.name ? 'on' : ''}" data-a="setBench" data-n="${esc(b.name)}">${esc(b.name)}</button>`).join('') || '<span class="mut sm">Ajoutez des paillasses dans Réglages.</span>'}</div></div>`}
     ${lines.length ? `<div>${lines.map((l) => `<div class="li"><div class="g"><div class="b">${esc(l.a.name)}</div><div class="sm mut">${esc(l.txt)}</div>
       <select class="in s" style="margin-top:6px" data-b="sor.lines.${l.i}.lot_id" data-r aria-label="Lot"><option value="">${R ? 'Lot en cours (automatique)' : 'Automatique : périme en premier'}</option>${l.a.lots.filter((x) => R || can('sortie_perime') || (!x.expiry || days(x.expiry) >= 0)).map((x) => `<option value="${x.id}" ${+l.lot_id === x.id ? 'selected' : ''}>${!R && x.expiry && days(x.expiry) < 0 ? 'PÉRIMÉ · ' : ''}Lot ${esc(x.lot)}, ${U(x.qty, l.a.unit)}${x.expiry ? ', ' + FD(x.expiry) : ''}</option>`).join('')}</select></div>
       <div class="st"><button aria-label="Retirer un" data-a="slipQ" data-i="${l.i}" data-d="-1">−</button><input inputmode="decimal" aria-label="Quantité" value="${N(l.qty)}" data-a2="slipSet" data-i="${l.i}"><button aria-label="Ajouter un" data-a="slipQ" data-i="${l.i}" data-d="1">+</button></div>
       <button class="x" aria-label="Retirer la ligne" data-a="slipDel" data-i="${l.i}">${ic('x')}</button></div>`).join('')}</div>`
       : '<div class="empty"><p class="b">Le bon est vide</p><p class="mut">Choisissez un article dans la liste ou scannez-le.</p></div>'}
     <label class="fld">Remarque (facultatif)<input class="in" value="${esc(F.note)}" data-b="sor.note"></label>
-    <button class="btn p" data-a="slipOk" ${lines.length ? '' : 'disabled'}>${R ? 'Valider le retour' : 'Valider la sortie'}</button>
+    <button class="btn p" data-a="slipOk" ${lines.length && (!P || labs.length) ? '' : 'disabled'}>${P ? 'Enregistrer le prêt' : R ? 'Valider le retour' : 'Valider la sortie'}</button>
   </section></div>
-  <section class="col"><h2>Bons récents</h2>${S.data.slips.length ? `<div class="wrap"><table class="t"><thead><tr><th>N°</th><th>Date</th><th>Paillasse</th><th class="hs">Contenu</th><th class="hs">Par</th><th></th></tr></thead><tbody>
+  ${P ? '' : `<section class="col"><h2>Bons récents</h2>${S.data.slips.length ? `<div class="wrap"><table class="t"><thead><tr><th>N°</th><th>Date</th><th>Paillasse</th><th class="hs">Contenu</th><th class="hs">Par</th><th></th></tr></thead><tbody>
     ${S.data.slips.slice(0, 25).map((s) => `<tr class="${s.cancelled_at ? 'off' : ''}"><td class="b">${esc(s.no)}</td><td>${FDT(s.at)}</td><td>${esc(s.bench)} ${s.kind === 'R' ? '<span class="tag amb">Retour</span>' : ''}${s.cancelled_at ? ' <span class="tag">Annulé</span>' : ''}</td>
       <td class="hs sm">${esc(slipText(s))}</td><td class="hs sm">${esc(s.user || '')}</td>
-      <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px"><button class="btn s" data-a="printSlip" data-id="${s.id}">Imprimer</button>${!s.cancelled_at && can('sortie_annuler') ? `<button class="btn s d" data-a="cancelSlip" data-id="${s.id}">Annuler</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Aucun bon pour le moment.</p>'}</section>`;
+      <td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap;gap:6px"><button class="btn s" data-a="printSlip" data-id="${s.id}">Imprimer</button>${!s.cancelled_at && can('sortie_annuler') ? `<button class="btn s d" data-a="cancelSlip" data-id="${s.id}">Annuler</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Aucun bon pour le moment.</p>'}</section>`}`;
 }
 function slipText(s) { const m = new Map(); for (const l of s.lines) m.set(l.article_id, (m.get(l.article_id) || 0) + l.qty); return [...m].map(([id, q]) => art(id).name + ' × ' + N(q)).join(', '); }
 function addSlip(id, lotId) {
@@ -504,20 +508,46 @@ function vInv() {
 }
 
 // ---------- Échanges ----------
+function exGroups() {
+  const m = new Map();
+  for (const e of S.data.exchanges) { const k = e.grp || 'x' + e.id; if (!m.has(k)) m.set(k, { grp: e.grp || '', dir: e.dir, lab_id: e.lab_id, at: e.at, user: e.user, note: e.note, rows: [] }); m.get(k).rows.push(e); }
+  return [...m.values()].map((g) => ({ ...g, open: g.rows.filter((e) => !e.returned_at).length }));
+}
 function vEch() {
   const E = S.ech; const labs = S.data.labs.filter((l) => l.active);
   if (!E.lab && labs[0]) E.lab = String(labs[0].id);
   const aRes = E.aq && !E.art ? D.active.filter((a) => match(a, E.aq)).slice(0, 8) : [];
   const sel = E.art ? art(+E.art) : null;
-  return `<div class="hd"><div><h1>Échanges entre labos</h1><p class="mut">Ce que vous avez prêté ou emprunté, et ce qui reste à rendre.</p></div></div>
-  <div class="two"><section>${S.data.exchanges.map((e) => { const a = art(e.article_id); const tag = e.returned_at ? ['Rendu', ''] : e.dir === 'P' ? ['On nous doit', 'blue'] : ['À rendre', 'amb']; return `<div class="li"><div class="g"><div class="b">${U(e.qty, a.unit)}, ${esc(a.name)}</div><div class="sm mut">${e.dir === 'P' ? 'Prêté à' : 'Emprunté à'} ${esc((D.lab.get(e.lab_id) || {}).name || '?')}, le ${FD(e.at)}${e.returned_at ? ', soldé le ' + FD(e.returned_at) : ''}${e.note ? ', ' + esc(e.note) : ''}</div></div><span class="tag ${tag[1]}">${tag[0]}</span>
-    ${e.returned_at ? '' : `<button class="btn s" data-a="exRet" data-id="${e.id}">Marquer rendu</button><button class="lnk" style="color:#b00f4b" data-a="exDel" data-id="${e.id}">Annuler</button>`}</div>`; }).join('') || '<div class="empty"><p class="b">Aucun échange</p><p class="mut">Les prêts et emprunts enregistrés s\'affichent ici.</p></div>'}</section>
-  <section class="paper"><h2>Nouvel échange</h2><div class="row"><button class="chip ${E.dir === 'P' ? 'on' : ''}" data-a="exDir" data-d="P">Je prête</button><button class="chip ${E.dir === 'E' ? 'on' : ''}" data-a="exDir" data-d="E">J'emprunte</button></div>
-    ${labs.length ? `<label class="fld">Laboratoire<select class="in" data-b="ech.lab">${labs.map((l) => `<option value="${l.id}" ${+E.lab === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : '<div class="note">Ajoutez d\'abord les laboratoires partenaires. <button class="lnk" data-a="labNew">Ajouter un laboratoire</button></div>'}
+  const groups = exGroups().filter((g) => (!E.fLab || g.lab_id === +E.fLab) && (E.fSt === 'all' ? true : E.fSt === 'done' ? !g.open : g.open)).sort((x, y) => (y.open > 0) - (x.open > 0) || (x.at < y.at ? 1 : -1));
+  const bal = (lid, dir) => S.data.exchanges.filter((e) => e.lab_id === lid && e.dir === dir && !e.returned_at).length;
+  return `<div class="hd"><div><h1>Échanges entre labos</h1><p class="mut">Ce que vous avez prêté ou emprunté, et ce qui reste à rendre.</p></div>${labs.length ? '<button class="btn p" data-a="newLoan">Nouveau prêt</button>' : ''}</div>
+  <section class="col"><div class="hd"><h2>Laboratoires partenaires</h2><button class="btn s" data-a="labNew">Ajouter un laboratoire</button></div>
+    ${labs.length ? `<div class="f2">${labs.map((l) => { const p = bal(l.id, 'P'), e = bal(l.id, 'E'); return `<div class="paper col" style="gap:6px!important"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>${esc(l.name)}</b><button class="lnk" style="min-height:0" data-a="labEdit" data-id="${l.id}">Modifier</button></div>
+      <span class="sm mut">${esc([l.phone, l.email].filter(Boolean).join(', ') || 'Pas de contact renseigné')}</span>
+      <div class="row" style="gap:6px">${p ? `<span class="tag blue">On nous doit ${p} ligne${p > 1 ? 's' : ''}</span>` : ''}${e ? `<span class="tag amb">À rendre : ${e} ligne${e > 1 ? 's' : ''}</span>` : ''}${!p && !e ? '<span class="tag">Rien en cours</span>' : ''}</div>
+      <div class="row" style="gap:8px"><button class="lnk" style="min-height:0" data-a="exFilterLab" data-id="${l.id}">Voir ses échanges</button></div></div>`; }).join('')}</div>`
+    : '<div class="empty"><p class="b">Aucun laboratoire partenaire</p><p class="mut">Ajoutez les labos avec qui vous échangez des réactifs.</p></div>'}
+  </section>
+  <div class="two"><section>
+    <div class="hd"><h2>Échanges</h2><div class="row">${[['open', 'En cours'], ['done', 'Soldés'], ['all', 'Tous']].map(([k, l]) => `<button class="chip ${(E.fSt || 'open') === k ? 'on' : ''}" data-a="exFilterSt" data-k="${k}">${l}</button>`).join('')}${E.fLab ? `<button class="chip on" data-a="exFilterLab" data-id="">${esc((D.lab.get(+E.fLab) || {}).name || '')} ✕</button>` : ''}</div></div>
+    ${groups.map((g) => `<div class="paper col" style="gap:8px!important;margin-bottom:12px"><div class="row" style="justify-content:space-between"><div><b>${g.dir === 'P' ? 'Prêt' : 'Emprunt'} ${esc(g.grp)}</b> <span class="mut">${g.dir === 'P' ? 'à' : 'à'} ${esc((D.lab.get(g.lab_id) || {}).name || '?')}</span><div class="sm mut">${FDT(g.at)}${g.user ? ', ' + esc(g.user) : ''}${g.note ? ', ' + esc(g.note) : ''}</div></div>
+      <div class="row" style="gap:6px"><span class="tag ${!g.open ? 'grn' : g.dir === 'P' ? 'blue' : 'amb'}">${!g.open ? 'Soldé' : g.dir === 'P' ? 'On nous doit' : 'À rendre'}</span>${g.grp ? `<button class="btn s" data-a="exPrint" data-g="${esc(g.grp)}">Imprimer</button>` : ''}${g.grp && g.open === g.rows.length ? `<button class="lnk" style="color:#b00f4b" data-a="exDelGroup" data-g="${esc(g.grp)}">Annuler</button>` : ''}</div></div>
+      <div>${g.rows.map((e) => { const a = art(e.article_id); return `<div class="li" style="padding:8px 0"><div class="g"><b>${U(e.qty, a.unit)}</b> ${esc(a.name)}<div class="sm mut">${e.lots.map((l) => 'lot ' + esc(l.lot || '?') + (l.expiry ? ' (' + FD(l.expiry) + ')' : '')).join(', ')}${e.returned_at ? (e.lots.length ? ', ' : '') + 'rendu le ' + FD(e.returned_at) : ''}</div></div>${e.returned_at ? '' : `<button class="btn s" data-a="exRet" data-id="${e.id}">Marquer rendu</button>${g.grp ? '' : `<button class="lnk" style="color:#b00f4b" data-a="exDel" data-id="${e.id}">Annuler</button>`}`}</div>`; }).join('')}</div></div>`).join('') || `<div class="empty"><p class="b">${(E.fSt || 'open') === 'open' ? 'Aucun échange en cours' : 'Aucun échange ici'}</p><p class="mut">Un prêt se fait depuis « Nouveau prêt » ou Sorties > Prêt à un labo.</p></div>`}
+  </section>
+  <section class="paper"><h2>${E.dir === 'E' ? 'Nouvel emprunt' : 'Prêt rapide'}</h2><div class="row"><button class="chip ${E.dir === 'E' ? 'on' : ''}" data-a="exDir" data-d="E">J'emprunte</button><button class="chip ${E.dir === 'P' ? 'on' : ''}" data-a="exDir" data-d="P">Je prête</button></div>
+    ${E.dir === 'P' ? '<p class="sm mut">Pour prêter plusieurs articles à la fois, ou choisir le lot, utilisez « Nouveau prêt ».</p>' : ''}
+    ${labs.length ? `<label class="fld">Laboratoire<select class="in" data-b="ech.lab">${labs.map((l) => `<option value="${l.id}" ${+E.lab === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : '<div class="note">Ajoutez d\'abord un laboratoire partenaire.</div>'}
     <div class="fld">Article${sel ? `<div class="li" style="padding:6px 0"><span class="dot" style="background:${sel.c}"></span><b class="g">${esc(sel.name)}</b><span class="sm mut">${U(sel.stock, sel.unit)}</span><button class="lnk" data-a="exArt" data-id="">Changer</button></div>` : `<div class="find" style="max-width:none"><input class="in" id="exaq" placeholder="Chercher l'article" value="${esc(E.aq)}" data-b="ech.aq" data-r autocomplete="off">${E.aq ? `<div class="drop">${aRes.map((a) => `<button type="button" data-a="exArt" data-id="${a.id}"><span class="dot" style="background:${a.c}"></span><b style="flex:1">${esc(a.name)}</b><span class="sm mut">${U(a.stock, a.unit)}</span></button>`).join('') || '<div class="empty">Aucun article.</div>'}</div>` : ''}</div>`}</div>
     <label class="fld">Quantité<input class="in" inputmode="decimal" value="${esc(E.q)}" data-b="ech.q"></label>
     ${E.dir === 'E' ? `<div class="f2"><label class="fld">N° de lot (facultatif)<input class="in" value="${esc(E.lot)}" data-b="ech.lot"></label><label class="fld">Péremption<input class="in" type="date" value="${esc(E.exp)}" data-b="ech.exp"></label></div>` : ''}
-    <button class="btn p" data-a="exOk" ${labs.length ? '' : 'disabled'}>Enregistrer l'échange</button></section></div>`;
+    <button class="btn p" data-a="exOk" ${labs.length ? '' : 'disabled'}>${E.dir === 'E' ? "Enregistrer l'emprunt" : 'Enregistrer le prêt'}</button></section></div>`;
+}
+function printExchange(grp) {
+  const rows = S.data.exchanges.filter((e) => e.grp === grp); if (!rows.length) return;
+  const e0 = rows[0], L = D.lab.get(e0.lab_id) || {};
+  doPrint(printHead((e0.dir === 'P' ? 'Bon de prêt ' : "Bon d'emprunt ") + grp, `${e0.dir === 'P' ? 'Prêté à' : 'Emprunté à'} : <b>${esc(L.name || '')}</b><br>${esc(L.phone || '')}${L.address ? '<br>' + esc(L.address) : ''}<br>Date : ${FDT(e0.at)}<br>Par : ${esc(e0.user || '')}`) +
+    `<table><thead><tr><th>Code</th><th>Désignation</th><th>Lot</th><th>Péremption</th><th class="r">Qté</th></tr></thead><tbody>${rows.map((e) => { const a = art(e.article_id); const ls = e.lots.length ? e.lots : [{ lot: '', expiry: '', qty: e.qty }]; return ls.map((l) => `<tr><td>${esc(a.code)}</td><td>${esc(a.name)}</td><td>${esc(l.lot || '')}</td><td>${l.expiry ? FD(l.expiry) : ''}</td><td class="r">${N(l.qty)} ${esc(a.unit)}</td></tr>`).join(''); }).join('')}</tbody></table>
+    ${e0.note ? `<p>Remarque : ${esc(e0.note)}</p>` : ''}<p>Articles à rendre à ${esc(e0.dir === 'P' ? S.data.settings.labName : L.name || '')}.</p><div class="sig"><span>Remis par</span><span>Reçu par (cachet du laboratoire)</span></div>`);
 }
 
 // ---------- Règlements ----------
@@ -597,7 +627,7 @@ function vSet() {
       <div><button class="btn" data-a="userEdit" data-id="">Ajouter un utilisateur</button></div>`) : ''}
     ${A3 ? section('Rôles et droits', `<p class="sm mut">Tout le monde peut consulter le stock, les péremptions et l'historique. Le reste dépend du rôle.</p><div>${S.data.roles.map((r) => { const n = S.data.users.filter((u) => u.role === r.id && u.active).length; return `<div class="li"><div class="g"><b>${esc(r.name)}</b><div class="sm mut">${r.locked ? 'Tous les droits' : r.perms.length ? esc(r.perms.map((p) => PSHORT[p] || p).join(', ')) : 'Consultation seulement'}</div></div><span class="sm mut">${plural(n, 'utilisateur', 'utilisateurs')}</span><button class="lnk" data-a="roleEdit" data-id="${esc(r.id)}">${r.locked ? 'Renommer' : 'Modifier'}</button></div>`; }).join('')}</div><div><button class="btn" data-a="roleEdit" data-id="">Ajouter un rôle</button></div>`) : ''}
     ${can('paillasses') ? section('Paillasses', `<div>${S.data.benches.map((b) => `<div class="li"><span class="g">${esc(b.name)}</span><button class="x" aria-label="Supprimer ${esc(b.name)}" data-a="benchDel" data-id="${b.id}">${ic('x')}</button></div>`).join('')}</div><div class="row"><input class="in" style="max-width:280px" id="newBench" placeholder="Nouvelle paillasse"><button class="btn" data-a="benchAdd">Ajouter</button></div>`) : ''}
-    ${can('fournisseurs') ? section('Laboratoires partenaires', `<div>${S.data.labs.filter((l) => l.active).map((l) => `<div class="li"><div class="g"><b>${esc(l.name)}</b>${l.phone ? `<div class="sm mut">${esc(l.phone)}</div>` : ''}</div><button class="lnk" data-a="labEdit" data-id="${l.id}">Modifier</button><button class="x" aria-label="Supprimer ${esc(l.name)}" data-a="labDel" data-id="${l.id}">${ic('x')}</button></div>`).join('') || '<p class="mut">Aucun laboratoire.</p>'}</div><div><button class="btn" data-a="labNew">Ajouter un laboratoire</button></div>`) : ''}
+    ${can('echanges') ? section('Laboratoires partenaires', `<div>${S.data.labs.filter((l) => l.active).map((l) => `<div class="li"><div class="g"><b>${esc(l.name)}</b>${l.phone ? `<div class="sm mut">${esc(l.phone)}</div>` : ''}</div><button class="lnk" data-a="labEdit" data-id="${l.id}">Modifier</button><button class="x" aria-label="Supprimer ${esc(l.name)}" data-a="labDel" data-id="${l.id}">${ic('x')}</button></div>`).join('') || '<p class="mut">Aucun laboratoire.</p>'}</div><div><button class="btn" data-a="labNew">Ajouter un laboratoire</button></div>`) : ''}
   </div><div class="col" style="gap:32px">
     ${section("Familles d'articles", `<div>${S.data.families.filter((f) => f.active).map((f) => `<div class="li"><span class="dot" style="background:${f.color}"></span><span class="g">${esc(f.name)}</span><span class="mut sm">${plural(D.active.filter((a) => a.family_id === f.id).length, 'article', 'articles')}</span>${A3 ? `<button class="lnk" data-a="famEdit" data-id="${f.id}">Modifier</button>` : ''}</div>`).join('')}</div>${A3 ? '<div><button class="btn" data-a="famEdit" data-id="">Ajouter une famille</button></div>' : ''}`)}
     ${A3 ? section('Importer depuis ForLab', `<p class="sm">Dans ForLab, exportez la liste des articles (ou des fournisseurs) vers Excel, enregistrez-la en CSV, puis choisissez le fichier. Colonnes reconnues : Code, Désignation, Famille, Fournisseur, Stock, Seuil ou Stock min, Prix achat, TVA, Unité, Code-barres, Lot, Péremption. Vous verrez un aperçu avant l'import.</p>
@@ -778,7 +808,10 @@ const H = {
   addSlip: (d) => { addSlip(d.id); render(); setTimeout(() => $('#bq') && $('#bq').focus(), 0); },
   slipQ: (d) => { const l = S.sor.lines[+d.i]; const a = art(l.article_id); const max = S.sor.mode === 'R' ? Infinity : l.lot_id ? (a.lots.find((x) => x.id === +l.lot_id) || {}).qty || 0 : a.stock; const q = Math.min(max, l.qty + +d.d); if (q <= 0) S.sor.lines.splice(+d.i, 1); else l.qty = q; if (+d.d > 0 && q === l.qty && l.qty >= max && max !== Infinity) toast('Tout le stock disponible est sur le bon.', null, true); render(); },
   slipDel: (d) => { S.sor.lines.splice(+d.i, 1); render(); },
-  slipOk: async () => { const F = S.sor; await act('slip.create', { kind: F.mode, bench: F.bench, note: F.note, lines: F.lines }, { then: () => { F.lines = []; F.note = ''; } }); },
+  setLab: (d) => { S.sor.lab = d.id; render(); },
+  slipOk: async () => { const F = S.sor;
+    if (F.mode === 'P') { const r = await act('exchange.batch', { lab_id: F.lab, dir: 'P', note: F.note, lines: F.lines }, { then: () => { F.lines = []; F.note = ''; } }); if (r) confirmBox('Imprimer le bon de prêt ?', `${r.grp} enregistré. Le labo peut signer le bon à la remise.`, 'Imprimer', () => { printExchange(r.grp); return true; }, false); return; }
+    await act('slip.create', { kind: F.mode, bench: F.bench, note: F.note, lines: F.lines }, { then: () => { F.lines = []; F.note = ''; } }); },
   printSlip: (d) => { const s = S.data.slips.find((x) => x.id === d.id); if (s) doPrint(printSlipHtml(s)); },
   cancelSlip: (d) => { const s = S.data.slips.find((x) => x.id === d.id); confirmBox(`Annuler le bon ${s.no} ?`, s.kind === 'S' ? 'Les quantités reviendront dans leurs lots.' : 'Les quantités retournées seront retirées du stock.', 'Annuler le bon', async () => !!(await act('slip.cancel', { id: s.id }))); },
   suggest: async () => { await act('draft.suggest'); const first = S.data.drafts.find((x) => (art(x.article_id).supplier_id || 0) === S.cmd.sup) || S.data.drafts[0]; if (first) S.cmd.sup = art(first.article_id).supplier_id || 0; render(); },
@@ -818,6 +851,11 @@ const H = {
   invOk: () => { const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== ''); confirmBox('Valider l\'inventaire ?', `${plural(ck.length, 'article compté', 'articles comptés')}. Le stock de chaque article compté sera remplacé par la quantité comptée.`, 'Valider', async () => !!(await act('count.validate', { family_id: S.inv.by === 'fam' ? S.inv.key || null : null, lines: ck.map((k) => ({ article_id: +k, counted: S.inv.cnt[k], lots: S.inv.lots[k] ? Object.values(S.inv.lots[k]) : [] })) }, { then: () => { Object.assign(S.inv, { cnt: {}, lots: {}, order: [], log: [], last: null }); } })), false); },
   printInv: () => { const list = invList(); const g = invGroups().find((x) => x.id === S.inv.key); doPrint(printHead('Feuille de comptage', `${esc(g ? g.name : '')}<br>Date : ${FD(S.data.today)}`) + `<table><thead><tr><th>Code</th><th>Désignation</th><th>Unité</th><th class="r">Théorique</th><th style="width:22%">Compté</th></tr></thead><tbody>${list.map((a) => `<tr><td>${esc(a.code)}</td><td>${esc(a.name)}</td><td>${esc(a.unit)}</td><td class="r">${N(a.stock + a.expired)}</td><td></td></tr>`).join('')}</tbody></table><div class="sig"><span>Compté par</span><span>Vérifié par</span></div>`); },
   exDir: (d) => { S.ech.dir = d.d; render(); },
+  newLoan: () => { if (S.sor.mode !== 'P') S.sor = { ...S.sor, mode: 'P', lines: [], bq: '' }; go('sor'); },
+  exFilterLab: (d) => { S.ech.fLab = d.id ? String(d.id) : ''; render(); },
+  exFilterSt: (d) => { S.ech.fSt = d.k; render(); },
+  exPrint: (d) => printExchange(d.g),
+  exDelGroup: (d) => confirmBox(`Annuler ${d.g} ?`, 'Tout le stock de cet échange sera remis comme avant.', 'Annuler cet échange', async () => !!(await act('exchange.deleteGroup', { grp: d.g }))),
   exArt: (d) => { S.ech.art = d.id ? String(d.id) : ''; S.ech.aq = ''; render(); },
   exOk: async () => { const E = S.ech; if (!E.art) { toast("Choisissez l'article.", null, true); render(); return; } await act('exchange.create', { lab_id: E.lab, article_id: E.art, qty: E.q, dir: E.dir, lot: E.lot, expiry: E.exp }, { then: () => Object.assign(E, { art: '', q: '1', lot: '', exp: '' }) }); },
   exRet: (d) => { const e = S.data.exchanges.find((x) => x.id === d.id); const a = art(e.article_id); if (e.dir === 'P') openForm({ title: 'Ils nous ont rendu', text: `${U(e.qty, a.unit)} de « ${a.name} » reviennent en stock. Indiquez le lot reçu si vous le connaissez.`, ok: 'Enregistrer le retour', v: { lot: '', expiry: '' }, fields: [{ k: 'lot', label: 'N° de lot (facultatif)' }, { k: 'expiry', label: 'Péremption (facultatif)', type: 'date' }], onOk: async (v) => !!(await act('exchange.return', { id: e.id, ...v })) }); else confirmBox('Rendre au laboratoire ?', `${U(e.qty, a.unit)} de « ${a.name} » sortent du stock.`, 'Rendre', async () => !!(await act('exchange.return', { id: e.id })), false); },
@@ -838,7 +876,9 @@ const H = {
   benchAdd: () => { const i = $('#newBench'); if (i && i.value.trim()) act('bench.save', { name: i.value }); },
   benchDel: (d) => act('bench.delete', { id: d.id }),
   labNew: () => H.labEdit({ id: '' }),
-  labEdit: (d) => { const l = d.id ? D.lab.get(d.id) : { name: '', phone: '' }; openForm({ title: d.id ? 'Modifier le laboratoire' : 'Nouveau laboratoire', ok: 'Enregistrer', v: { ...l }, fields: [{ k: 'name', label: 'Nom' }, { k: 'phone', label: 'Téléphone' }], onOk: async (v) => !!(await act('lab.save', v, { then: () => { S.ech.lab = ''; } })) }); },
+  labEdit: (d) => { const l = d.id ? D.lab.get(d.id) : { name: '', phone: '', email: '', address: '', notes: '' }; openForm({ title: d.id ? 'Modifier le laboratoire' : 'Nouveau laboratoire', ok: 'Enregistrer', v: { ...l }, fields: [{ k: 'name', label: 'Nom' }, { k: 'phone', label: 'Téléphone' }, { k: 'email', label: 'E-mail' }, { k: 'address', label: 'Adresse' }, { k: 'notes', label: 'Notes' }],
+    extra: d.id ? { label: 'Supprimer', fn: () => H.labDel({ id: d.id }) } : null,
+    onOk: async (v) => !!(await act('lab.save', v, { then: (r) => { S.ech.lab = ''; if (!d.id && r.id) S.sor.lab = r.id; } })) }); },
   labDel: (d) => confirmBox('Supprimer ce laboratoire ?', "S'il a des échanges, il sera seulement archivé.", 'Supprimer', async () => !!(await act('lab.delete', { id: d.id }))),
   famEdit: (d) => { const f = d.id ? D.fam.get(d.id) : { name: '', color: '#5b6bd6' }; openForm({ title: d.id ? 'Modifier la famille' : 'Nouvelle famille', ok: 'Enregistrer', v: { ...f }, fields: [{ k: 'name', label: 'Nom' }, { k: 'color', label: 'Couleur', type: 'colors' }], extra: d.id ? { label: 'Supprimer', fn: () => confirmBox('Supprimer cette famille ?', 'Possible seulement si aucun article actif n\'y est rangé ; sinon elle est archivée.', 'Supprimer', async () => !!(await act('family.delete', { id: d.id }))) } : null, onOk: async (v) => !!(await act('family.save', v)) }); },
   backup: () => act('backup.now'),

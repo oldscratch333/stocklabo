@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS exchanges(id INTEGER PRIMARY KEY, lab_id INTEGER, art
 CREATE TABLE IF NOT EXISTS counts(id INTEGER PRIMARY KEY, at TEXT, user_id INTEGER, family_id INTEGER, lines INTEGER, diffs INTEGER);
 CREATE TABLE IF NOT EXISTS count_lines(id INTEGER PRIMARY KEY, count_id INTEGER NOT NULL, article_id INTEGER NOT NULL, expected REAL, counted REAL);
 `);
+  const addCol = (t, c, def) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
+  addCol('labs', 'email', "TEXT DEFAULT ''"); addCol('labs', 'address', "TEXT DEFAULT ''"); addCol('labs', 'notes', "TEXT DEFAULT ''");
+  addCol('exchanges', 'grp', 'TEXT'); addCol('exchanges', 'year', 'INTEGER'); addCol('exchanges', 'seq', 'INTEGER');
   if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) seed();
   if (!db.prepare('SELECT 1 FROM roles LIMIT 1').get()) {
     const ins = db.prepare('INSERT INTO roles(id,name,perms,locked) VALUES(?,?,?,?)');
@@ -176,9 +179,9 @@ const NEED = {
   'lot.retire': 'lots_retirer', 'lot.unretire': 'lots_retirer',
   'draft.set': 'commandes', 'draft.suggest': 'commandes', 'draft.clear': 'commandes', 'order.send': 'commandes', 'order.cancel': 'commandes',
   'delivery.receive': 'livraisons', 'count.validate': 'inventaire',
-  'exchange.create': 'echanges', 'exchange.return': 'echanges', 'exchange.delete': 'echanges',
+  'exchange.create': 'echanges', 'exchange.batch': 'echanges', 'exchange.return': 'echanges', 'exchange.delete': 'echanges', 'exchange.deleteGroup': 'echanges',
   'invoice.create': 'reglements', 'invoice.pay': 'reglements', 'invoice.unpay': 'reglements', 'invoice.delete': 'reglements', 'credit.create': 'reglements', 'credit.delete': 'reglements',
-  'supplier.save': 'fournisseurs', 'supplier.delete': 'fournisseurs', 'lab.save': 'fournisseurs', 'lab.delete': 'fournisseurs',
+  'supplier.save': 'fournisseurs', 'supplier.delete': 'fournisseurs', 'lab.save': 'echanges', 'lab.delete': 'echanges',
   'bench.save': 'paillasses', 'bench.delete': 'paillasses', 'backup.now': 'export',
   'family.save': 'admin', 'family.delete': 'admin', 'user.save': 'admin', 'user.delete': 'admin', 'settings.save': 'admin',
   'role.save': 'admin', 'role.delete': 'admin', 'year.close': 'admin',
@@ -399,12 +402,37 @@ A['count.validate'] = (ctx, p) => {
   return { msg: diffs ? `${diffs} article${diffs > 1 ? 's' : ''} corrigé${diffs > 1 ? 's' : ''}.` : 'Inventaire validé, aucun écart.' };
 };
 
+function exchangeNo(dir) {
+  const y = year(); const r = one('SELECT MAX(seq) m FROM exchanges WHERE year=? AND dir=?', y, dir);
+  const seq = (r && r.m ? r.m : 0) + 1; return { seq, y, no: `${dir === 'P' ? 'PR-' : 'EM-'}${String(seq).padStart(4, '0')}/${y}` };
+}
+A['exchange.batch'] = (ctx, p) => {
+  const lab = id(p.lab_id); const L = lab && one('SELECT * FROM labs WHERE id=?', lab); if (!L) fail('Choisissez un laboratoire.');
+  const dir = p.dir === 'E' ? 'E' : 'P';
+  const lines = (p.lines || []).filter((l) => num(l.qty) > 0); if (!lines.length) fail('Le bon est vide.');
+  const { seq, y, no } = exchangeNo(dir); const ids = [];
+  for (const l of lines) {
+    const aid = id(l.article_id); article(aid); const q = qty(l.qty);
+    const eid = Number(run('INSERT INTO exchanges(lab_id,article_id,qty,dir,at,note,user_id,grp,year,seq) VALUES(?,?,?,?,?,?,?,?,?,?)', lab, aid, q, dir, now(), str(p.note, 300), ctx.user.id, no, y, seq).lastInsertRowid);
+    if (dir === 'P') take(ctx, aid, q, 'echange', 'exchange', eid, { lotId: id(l.lot_id), checkExpired: true, note: `Prêt ${no} à ${L.name}` });
+    else give(ctx, aid, q, 'echange', 'exchange', eid, { lot: str(l.lot) || 'EMPRUNT', expiry: str(l.expiry), note: `Emprunt ${no} à ${L.name}` });
+    ids.push(eid);
+  }
+  return { msg: `${dir === 'P' ? 'Prêt' : 'Emprunt'} ${no} enregistré.`, undo: { type: 'exchange.deleteGroup', grp: no }, grp: no };
+};
+A['exchange.deleteGroup'] = (ctx, p) => {
+  const rows = all('SELECT * FROM exchanges WHERE grp=?', str(p.grp, 40)); if (!rows.length) fail('Échange introuvable.');
+  if (rows.some((e) => e.returned_at)) fail('Une partie a déjà été rendue : annulez les lignes une par une.');
+  for (const e of rows) A['exchange.delete'](ctx, { id: e.id });
+  return { msg: `${p.grp} annulé, stock rétabli.` };
+};
 A['exchange.create'] = (ctx, p) => {
   const lab = id(p.lab_id); if (!lab) fail('Choisissez un laboratoire.');
   const aid = id(p.article_id); article(aid); const q = qty(p.qty); const dir = p.dir === 'E' ? 'E' : 'P';
-  const eid = Number(run('INSERT INTO exchanges(lab_id,article_id,qty,dir,at,note,user_id) VALUES(?,?,?,?,?,?,?)', lab, aid, q, dir, now(), str(p.note, 300), ctx.user.id).lastInsertRowid);
+  const { seq, y, no } = exchangeNo(dir);
+  const eid = Number(run('INSERT INTO exchanges(lab_id,article_id,qty,dir,at,note,user_id,grp,year,seq) VALUES(?,?,?,?,?,?,?,?,?,?)', lab, aid, q, dir, now(), str(p.note, 300), ctx.user.id, no, y, seq).lastInsertRowid);
   const labName = one('SELECT name FROM labs WHERE id=?', lab).name;
-  if (dir === 'P') take(ctx, aid, q, 'echange', 'exchange', eid, { note: 'Prêt à ' + labName });
+  if (dir === 'P') take(ctx, aid, q, 'echange', 'exchange', eid, { checkExpired: true, note: 'Prêt à ' + labName });
   else give(ctx, aid, q, 'echange', 'exchange', eid, { lot: str(p.lot) || 'EMPRUNT', expiry: str(p.expiry), note: 'Emprunt à ' + labName });
   return { msg: 'Échange enregistré.', undo: { type: 'exchange.delete', id: eid } };
 };
@@ -447,6 +475,7 @@ A['credit.delete'] = (ctx, p) => { run('DELETE FROM credits WHERE id=?', id(p.id
 function simpleCrud(name, table, fields, usedSql, label) {
   A[name + '.save'] = (ctx, p) => {
     const n = str(p.name, 120); if (!n) fail('Indiquez un nom.');
+    if (one(`SELECT 1 FROM ${table} WHERE lower(name)=lower(?) AND active=1 AND id<>?`, n, id(p.id) || 0)) fail(`« ${n} » existe déjà.`);
     const vals = fields.map((f) => (f === 'delay' ? Math.max(0, Math.round(num(p[f], 3))) : str(p[f], 300)));
     const rid = id(p.id);
     if (rid) run(`UPDATE ${table} SET name=?${fields.map((f) => `,${f}=?`).join('')},active=1 WHERE id=?`, n, ...vals, rid);
@@ -460,7 +489,7 @@ function simpleCrud(name, table, fields, usedSql, label) {
   };
 }
 simpleCrud('supplier', 'suppliers', ['phone', 'email', 'address', 'delay', 'notes'], 'SELECT 1 FROM articles WHERE supplier_id=?1 UNION SELECT 1 FROM orders WHERE supplier_id=?1 UNION SELECT 1 FROM invoices WHERE supplier_id=?1 LIMIT 1', 'il a un historique');
-simpleCrud('lab', 'labs', ['phone'], 'SELECT 1 FROM exchanges WHERE lab_id=? LIMIT 1', 'il a des échanges');
+simpleCrud('lab', 'labs', ['phone', 'email', 'address', 'notes'], 'SELECT 1 FROM exchanges WHERE lab_id=? LIMIT 1', 'il a des échanges');
 simpleCrud('bench', 'benches', [], null, '');
 simpleCrud('family', 'families', ['color'], 'SELECT 1 FROM articles WHERE family_id=? AND active=1 LIMIT 1', 'des articles y sont rangés');
 
@@ -587,7 +616,9 @@ function snapshot(ctx) {
     slips: slips.map((s) => ({ ...s, lines: sl.filter((l) => l.slip_id === s.id) })),
     invoices: !C ? [] : all('SELECT * FROM invoices ORDER BY paid_at IS NOT NULL, due, id DESC'),
     credits: !C ? [] : all('SELECT * FROM credits ORDER BY id DESC'),
-    exchanges: all('SELECT * FROM exchanges ORDER BY returned_at IS NOT NULL, id DESC'),
+    exchanges: (() => { const ex = all('SELECT e.*, u.name user FROM exchanges e LEFT JOIN users u ON u.id=e.user_id ORDER BY e.returned_at IS NOT NULL, e.id DESC LIMIT 500');
+      const mv = ex.length ? all(`SELECT m.ref_id, m.qty, l.lot, l.expiry FROM movements m LEFT JOIN lots l ON l.id=m.lot_id WHERE m.ref_type='exchange' AND m.kind='echange' AND m.ref_id IN (${ex.map((e) => e.id).join(',')})`) : [];
+      return ex.map((e) => ({ ...e, lots: mv.filter((m) => m.ref_id === e.id && (e.dir === 'P' ? m.qty < 0 : m.qty > 0)).map((m) => ({ lot: m.lot, expiry: m.expiry, qty: Math.abs(m.qty) })) })); })(),
     counts: all('SELECT c.*, u.name user FROM counts c LEFT JOIN users u ON u.id=c.user_id ORDER BY id DESC LIMIT 20'),
     movements: all('SELECT m.*, u.name user FROM movements m LEFT JOIN users u ON u.id=m.user_id ORDER BY m.id DESC LIMIT 40'),
     backups: P.has('export') ? listBackups() : [],
