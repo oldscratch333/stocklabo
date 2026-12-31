@@ -496,7 +496,7 @@ function vInv() {
   const list = invList();
   const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== '');
   return `<div class="hd"><div><h1>Inventaire</h1><p class="mut">Comptez un groupe à la fois. Seuls les articles comptés seront corrigés. Le théorique inclut les boîtes périmées encore en stock.</p></div>
-    <div class="row"><button class="btn" data-a="printInv">Imprimer la feuille de comptage</button><button class="btn p" data-a="invOk" ${ck.length ? '' : 'disabled'}>${ck.length ? 'Valider ' + plural(ck.length, 'comptage', 'comptages') : 'Valider les comptages'}</button></div></div>
+    <div class="row">${can('articles') ? '<button class="btn" data-a="invNewArt">Nouvel article</button>' : ''}<button class="btn" data-a="printInv">Imprimer la feuille de comptage</button><button class="btn p" data-a="invOk" ${ck.length ? '' : 'disabled'}>${ck.length ? 'Valider ' + plural(ck.length, 'comptage', 'comptages') : 'Valider les comptages'}</button></div></div>
   <div class="row"><span class="sm mut">Grouper par</span><button class="chip ${S.inv.by === 'fam' ? 'on' : ''}" data-a="invBy" data-k="fam">Famille</button><button class="chip ${S.inv.by === 'sup' ? 'on' : ''}" data-a="invBy" data-k="sup">Fournisseur</button></div>
   <div class="row"><button class="chip ${S.inv.scan ? 'on' : ''}" data-a="invScan">${ic('liv')} Compter en scannant</button>${S.inv.scan ? '<span class="sm mut">Chaque bip ajoute la quantité choisie à l\'article scanné.</span>' : ''}</div>
   ${S.inv.scan ? scanPanel() : `<div class="row"><input class="in" type="search" id="invq" style="max-width:460px" placeholder="Chercher un article dans tout le stock (nom, code, lot ou scan)" value="${esc(S.inv.q)}" data-b="inv.q" data-r autocomplete="off">${S.inv.q ? `<span class="sm mut">${plural(list.length, 'résultat', 'résultats')}, tous groupes confondus</span><button class="lnk" data-a="invClear">Effacer</button>` : ''}</div>
@@ -667,7 +667,7 @@ function modalView() {
       <p class="sm">Choisissez l'article de cette boîte. Le code-barres sera enregistré dessus, et les prochains bips seront reconnus tout seuls.</p>
       <input class="in" id="linkq" placeholder="Chercher l'article (nom ou code)" value="${esc(m.q)}" data-b="modal.q" data-r autocomplete="off">
       <div class="pick" style="max-height:300px">${res.map((a) => `<button data-a="linkPick" data-id="${a.id}">${tube(a)}<span style="flex:1"><b>${esc(a.name)}</b><br><span class="sm mut">${esc(a.code)}${a.barcode ? ', a déjà le code ' + esc(a.barcode) : ''}</span></span></button>`).join('') || `<div class="empty sm">${m.q ? 'Aucun article trouvé.' : 'Tapez quelques lettres.'}</div>`}</div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" data-a="close">Ignorer ce bip</button></div>`, true);
+      <div class="row" style="justify-content:flex-end">${can('articles') ? '<button class="btn" data-a="linkNew" style="margin-right:auto">Créer un nouvel article avec ce code</button>' : ''}<button class="btn" data-a="close">Ignorer ce bip</button></div>`, true);
   }
   if (m.type === 'import') {
     const p = m.preview;
@@ -766,7 +766,12 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target.dataset.f;
   if (f === 'login') doLogin();
-  if (f === 'artSave') { const v = S.modal.v; await act('article.save', v, { then: (r) => { S.modal = null; S.det = r.id; openArt(r.id); } }); }
+  if (f === 'artSave') { const v = S.modal.v, after = S.modal.after;
+    await act('article.save', v, { then: (r) => {
+      S.modal = null; derive();
+      if (after && after.type === 'scan') { countScan(art(r.id), after.g, after.n); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); return; }
+      if (after && after.type === 'inv') { S.inv.q = art(r.id).code; if (S.inv.scan) S.inv.scan = false; setTimeout(() => { const i = document.getElementById('ic-' + r.id); if (i) i.focus(); }, 60); return; }
+      S.det = r.id; openArt(r.id); } }); }
   if (f === 'modalForm') { const m = S.modal; const r = await m.onOk(m.v); if (r === true || r === undefined) { if (S.modal === m) S.modal = null; render(); } else if (typeof r === 'string') { m.err = r; render(); } }
 });
 document.addEventListener('click', (e) => {
@@ -852,6 +857,8 @@ const H = {
   invScan: () => { S.inv.scan = !S.inv.scan; S.inv.q = ''; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); },
   scanUndo: () => { const I = S.inv, x = I.log.pop(); if (!x) return; I.cnt[x.id] = String(Math.max(0, num(I.cnt[x.id]) - x.n)); if (x.key && I.lots[x.id] && I.lots[x.id][x.key]) { I.lots[x.id][x.key].qty -= x.n; if (I.lots[x.id][x.key].qty <= 0) delete I.lots[x.id][x.key]; } if (!I.log.some((y) => y.id === x.id)) { delete I.cnt[x.id]; delete I.lots[x.id]; I.order = I.order.filter((i) => i !== x.id); } const a = art(x.id); I.last = { ok: true, title: a.name, sub: `Bip annulé (−${N(x.n)})`, total: U(num(I.cnt[x.id] || 0), a.unit) }; render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 0); },
   scanReset: () => confirmBox('Tout recommencer ?', 'Les quantités scannées depuis le début seront effacées. Rien n\'a encore été enregistré.', 'Effacer', () => { Object.assign(S.inv, { cnt: {}, lots: {}, order: [], log: [], last: null }); return true; }),
+  invNewArt: () => { H.newArt(); S.modal.v.family_id = S.inv.by === 'fam' && S.inv.key ? S.inv.key : S.modal.v.family_id; S.modal.v.supplier_id = S.inv.by === 'sup' && S.inv.key ? S.inv.key : ''; S.modal.after = { type: 'inv' }; render(); },
+  linkNew: () => { const m = S.modal; H.newArt(); S.modal.v.barcode = m.gtin; S.modal.after = { type: 'scan', g: m.g, n: m.n }; render(); setTimeout(() => $('#f-name') && $('#f-name').focus(), 30); },
   linkPick: async (d) => { const m = S.modal; const r = await act('article.barcode', { id: d.id, barcode: m.gtin }); if (!r) return; S.modal = null; countScan(art(d.id), m.g, m.n); render(); setTimeout(() => $('#invscan') && $('#invscan').focus(), 30); },
   invClear: () => { S.inv.q = ''; render(); setTimeout(() => $('#invq') && $('#invq').focus(), 0); },
   invOk: () => { const ck = Object.keys(S.inv.cnt).filter((k) => S.inv.cnt[k] !== ''); confirmBox('Valider l\'inventaire ?', `${plural(ck.length, 'article compté', 'articles comptés')}. Le stock de chaque article compté sera remplacé par la quantité comptée.`, 'Valider', async () => !!(await act('count.validate', { family_id: S.inv.by === 'fam' ? S.inv.key || null : null, lines: ck.map((k) => ({ article_id: +k, counted: S.inv.cnt[k], lots: S.inv.lots[k] ? Object.values(S.inv.lots[k]) : [] })) }, { then: () => { Object.assign(S.inv, { cnt: {}, lots: {}, order: [], log: [], last: null }); } })), false); },
